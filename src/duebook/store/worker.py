@@ -31,6 +31,15 @@ from ..lifecycle import Notice, notices
 from .store import Store
 
 
+def retry_delay(base: timedelta, cap: timedelta, doublings: int) -> timedelta:
+    """Stop before doubling a delay that would exceed the cap or overflow."""
+    for _ in range(doublings):
+        if base >= cap - base:
+            return cap
+        base *= 2
+    return min(base, cap)
+
+
 class Channel(Protocol):
     def send(self, notice: Notice) -> None:
         """Deliver one alert. Must be idempotent on ``notice.key``. Raises on failure."""
@@ -89,7 +98,7 @@ class Worker:
             try:
                 self.channel.send(notice)
             except Exception as error:  # any channel fault is retried
-                delay = min(self.retry_base * 2 ** (claim.attempts - 1), self.retry_cap)
+                delay = retry_delay(self.retry_base, self.retry_cap, claim.attempts - 1)
                 self.store.outbox.failed(claim, repr(error), now + delay)
                 failed += 1
                 continue

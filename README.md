@@ -311,6 +311,11 @@ estimated pessimistically for Russian; pass a real tokenizer's counter as
 
 ## The benchmark
 
+The [Round 11 reliability audit](docs/results.md#reliability-audit-of-round-11)
+covers exact lifecycle states, ticket correctness across handoffs, and which
+alerts required review. The [real-ticket recheck](docs/real-world.md#recheck-on-merged-main-fc4b3ff)
+records what stayed open on two support threads with draft labels.
+
 ```bash
 python -m duebook.bench --seed 1 --tickets 200        # self-check, no model called
 python -m duebook.bench --split dev3                 # self-check a fixed split

@@ -1,5 +1,58 @@
 # Results: event memory against the baselines
 
+## Reliability audit of Round 11
+
+Offline rescoring of the saved runs behind [Round 11](../results/round11/reconciliation.json).
+Each row covers 20 synthetic tickets. The implicit split was used for development.
+The test5 recovery reused cached extraction responses. Neither estimates live availability.
+
+| Run | Exact state at end | Correct tickets across all handoffs and end (95% bootstrap) | Extra promises | False terminal closes |
+| --- | ---: | ---: | ---: | ---: |
+| Implicit before decision 0008 (dev-context) | 266/297 | 0/20 (0–0%) | 3 | 0 |
+| Implicit with decision 0008 (dev-rule8) | 294/297 | 15/20 (55–90%) | 3 | 0 |
+| test5 recovery (test5-rule8) | 462/463 | 14/20 (50–90%) | 6 | 0 |
+
+The original status measure gave both implicit runs 294/297. It grouped claims
+with fulfillment, hiding 28 deliveries of links or invoices that remained claims.
+The new state pairs count expected → observed among matched promises. The
+generator labels external installations as report-only under decisions 0006
+and 0008. A terminal close means fulfilled, cancelled or superseded while the
+expected state is open or claimed. A claim while owed remains a separate risk.
+On test5, M0006 still misses one breach against the frozen label (159/160).
+The rewrite added a claim, which triggers a review. See the Round 10 trace below.
+
+**Where the 17 notices came from.** Twelve were required reviews of reported
+installations. The operator still sees them. The original workload gate still
+fails at 14/134 kept promises (10.45%, target ≤5%). Four other notices, including
+both false breaches, came from I0008. At e51 the reader linked the refund
+reschedule to e11, identity reconciliation returned new and cleared that link,
+and e92 could no longer distinguish the two refunds. One due-soon warning
+came from I0014, where e85 acknowledged an invoice with two candidates (e51,
+e53). Test disagreements on reschedules and ambiguous confirmations together
+before changing close behavior.
+
+**Label audit.** All nine extra promises in the two decision 0008 runs came
+from rewrites of status messages adding a promise to notify the customer.
+The affected tickets were I0007, I0009, I0012, M0003, M0007, M0008, M0013
+(twice) and M0014. Future rewrites reject added уведом and проинформ stems.
+The archived wording and scores above retain every discrepancy.
+
+**Scope and reproduction.** Use `summarise(SPLITS[split].tickets(), load_runs(path))`
+from `duebook.bench.experiment` with the local run JSONs above under
+`.cache/reconciliation` and splits `test6-implicit` or `test5`. The table records the
+summary because the full local traces are untracked. Intervals use 2,000
+ticket resamples. A constant sample produces a degenerate interval.
+`correct_commitment_tickets` requires all checkpoints, no failures or unread
+messages, exact promise inventory by source and side, deadlines within a minute,
+states, supplied close targets, breach flags and expected reviews.
+`correct_tickets` also checks judged facts, changes, disputes, failed steps,
+offers and close cases. Both rates coincide here. Unjudged facts, action wording,
+delivery latency and alerts between checkpoints are outside these rates.
+The separate first-eligibility audit uses unique notice keys and flags required
+reviews. See [the two real tickets](real-world.md) for a different error pattern.
+
+## Earlier experiments
+
 Ten rounds, run from 2026-11-17 to 19. Round 10 runs the final method on a
 new, unseen split (`test5`) and on `test3` beside the frozen baselines;
 Round 10b replays its records under decision 0006 at $0. Round 10c asks full

@@ -221,6 +221,8 @@ def report(bundle, labels, record):
             if len(examples[kind]) < 3:
                 anchors = ", ".join(f"`{messages[s]['id']}`" for s in seqs if s in messages)
                 examples[kind].append(anchors or key)
+    wall = (f"{record['wall_seconds']:.1f} s wall time" if "wall_seconds" in record
+            else "wall time unavailable")
     heading = "V1 scores"
     if any(label["review"] == "pending" for label in labels.values()):
         heading = f"Draft V1 scores (machine-drafted, not human-reviewed, n={len(cases)})"
@@ -231,7 +233,7 @@ def report(bundle, labels, record):
         f"{len(cases)} tickets, {sum(len(c['messages']) for c in cases.values())} comments, "
         f"{failed} failed tickets, {unread} unread comments.",
         f"Ledger spend ${record['spend_usd']:.4f}, {usage.calls} calls, "
-        f"{record['wall_seconds']:.1f} s wall time and {seconds:.1f} s summed model time.",
+        f"{wall} and {seconds:.1f} s summed model time.",
         "",
         f"## {heading}",
         "",
@@ -240,6 +242,10 @@ def report(bundle, labels, record):
         "| --- | ---: | ---: | ---: | ---: |",
         *rows,
         score_row("Total", total, fields),
+        "",
+        "| Expected state → observed state | Count |",
+        "| --- | ---: |",
+        *(f"| {key} | {n} |" for key, n in sorted(fields.items()) if " → " in key),
         "",
         "| Category | Count | Source comment examples |",
         "| --- | ---: | --- |",

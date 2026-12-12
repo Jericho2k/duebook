@@ -13,7 +13,8 @@ checkpoints — each handoff and the end — and is judged by this code alone.
   absent. An hour off is wrong: an alert would fire at the wrong time.
 * *Statuses* — of the promises found, the share whose state agrees with what
   had happened by the checkpoint: still owed, done, or dropped (cancelled or
-  replaced by a renegotiated promise).
+  replaced by a renegotiated promise). Exact state also distinguishes a
+  claim from fulfillment and cancellation from replacement.
 * *Breach alerts* — a company promise the method holds as open, with a
   deadline it trusts, that has passed by the checkpoint is an alert. Precision
   and recall against the promises planted as broken; every alert that is not
@@ -106,6 +107,7 @@ from .generate import (
     CORRECTION_BEATS,
     PROMISE_BEATS,
     Beat,
+    Fate,
     GoldCommitment,
     GoldFact,
     SimTicket,
@@ -119,6 +121,7 @@ from .result import (
     Promise,
     PromiseStatus,
     Snapshot,
+    checkpoints,
 )
 
 #: Two deadlines this close are the same deadline.
@@ -157,6 +160,11 @@ class Score:
     #: Found promises whose done / not done is right.
     statuses_right: int = 0
     statuses_judged: int = 0
+    exact_right: int = 0
+    state_pairs: Counter[str] = field(default_factory=Counter)
+    destructive_false_closes: int = 0
+    claims_while_owed: int = 0
+    required_reviews: Counts = field(default_factory=Counts)
     alerts: Counts = field(default_factory=Counts)
     #: Found promises the method closed rightly, closed while still owed,
     #: closed on the wrong message, and left open although closed.
@@ -206,6 +214,19 @@ class Score:
         return self.statuses_right / self.statuses_judged if self.statuses_judged else 1.0
 
     @property
+    def exact_state_accuracy(self) -> float:
+        return self.exact_right / self.statuses_judged if self.statuses_judged else 1.0
+
+    @property
+    def commitments_correct(self) -> bool:
+        return (
+            not self.errors and not self.commitments.fp and not self.commitments.fn
+            and self.exact_right == self.deadlines_right == self.statuses_judged
+            and not self.closes_wrong_target and not self.alerts.fp and not self.alerts.fn
+            and not self.required_reviews.fp and not self.required_reviews.fn
+        )
+
+    @property
     def freshness_error(self) -> float:
         """Share of judged current facts that are stale or contested. Lower is better."""
         bad = self.facts_stale + self.facts_contested
@@ -243,6 +264,21 @@ class TicketScore:
 
     end: Score
     handoffs: Score
+    complete: bool
+
+    @property
+    def correct(self) -> bool:
+        s = self.all
+        return (
+            self.complete and s.commitments_correct
+            and s.facts_recalled == s.facts_current and not s.facts_stale and not s.facts_contested
+            and s.changes_right == s.changes_judged
+            and s.offer_states_right == s.offer_states_judged
+            and all(not c.fp and not c.fn for c in (
+                s.disputes, s.failed_steps, s.offers, s.condition_alerts,
+                s.rescue_close_correct, s.ambiguous_close_refrained, s.wrong_thing_not_closed,
+            ))
+        )
 
     @property
     def all(self) -> Score:
@@ -257,7 +293,8 @@ def score_ticket(ticket: SimTicket, snapshots: Sequence[Snapshot]) -> TicketScor
             end += s
         else:
             handoffs += s
-    return TicketScore(end, handoffs)
+    complete = set(checkpoints(ticket)) <= {snap.checkpoint for snap in snapshots}
+    return TicketScore(end, handoffs, complete)
 
 
 def score_snapshot(ticket: SimTicket, snap: Snapshot) -> Score:
@@ -268,6 +305,7 @@ def score_snapshot(ticket: SimTicket, snap: Snapshot) -> Score:
 
     deadlines = sum(1 for g, f in pairs if same_deadline(g.due_at, f.due_at))
     statuses = sum(1 for g, f in pairs if _state(f.status) == _gold_state(g, cp))
+    states = Counter(f"{_expected(g, cp)}->{f.status}" for g, f in pairs)
     closes = _closes(pairs, cp)
 
     alerted = [f for f in promises if alerted_at(f, cp)]
@@ -285,6 +323,15 @@ def score_snapshot(ticket: SimTicket, snap: Snapshot) -> Score:
         deadlines_judged=len(pairs),
         statuses_right=statuses,
         statuses_judged=len(pairs),
+        state_pairs=states,
+        exact_right=sum(states[f"{s}->{s}"] for s in PromiseStatus),
+        claims_while_owed=states["open->claimed"],
+        destructive_false_closes=sum(
+            states[f"{expected}->{actual}"]
+            for expected in ("open", "claimed")
+            for actual in ("fulfilled", "cancelled", "superseded")
+        ),
+        required_reviews=_required_reviews(planted, pairs, promises, cp),
         alerts=Counts(true_alerts, len(alerted) - true_alerts, breached - true_alerts),
         **closes,
         **_close_cases(ticket, pairs, cp),
@@ -366,6 +413,28 @@ def alerted_at(p: Promise, cp: Checkpoint) -> bool:
         and p.due_at is not None
         and p.due_at <= cp.at
     )
+
+
+def _expected(g: GoldCommitment, cp: Checkpoint) -> PromiseStatus:
+    if not g.closed(cp.seq):
+        return PromiseStatus.OPEN
+    if g.report_only:
+        return PromiseStatus.CLAIMED
+    return {
+        Fate.KEPT: PromiseStatus.FULFILLED,
+        Fate.CANCELLED: PromiseStatus.CANCELLED,
+        Fate.RENEGOTIATED: PromiseStatus.SUPERSEDED,
+    }[g.fate]
+
+
+def _required_reviews(planted, pairs, promises, cp: Checkpoint) -> Counts:
+    """Compare visible evidence with policy separately from the hidden outcome."""
+    due = {g.seq for g in planted if g.report_only and g.closed(cp.seq)
+           and g.due_at is not None and g.due_at <= cp.at}
+    raised = {id(f) for f in promises if f.status is PromiseStatus.CLAIMED
+              and f.claim_check_at is not None and f.claim_check_at <= cp.at}
+    right = sum(g.seq in due and id(f) in raised for g, f in pairs)
+    return Counts(right, len(raised) - right, len(due) - right)
 
 
 def _claim_checks(pairs, spurious: Sequence[Promise], cp: Checkpoint) -> Counts:

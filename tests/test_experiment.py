@@ -66,6 +66,18 @@ def test_a_perfect_method_gets_a_perfect_summary_with_a_degenerate_interval():
     assert set(METRICS) <= set(rows)
 
 
+def test_ticket_correctness_requires_every_handoff_and_includes_failed_runs():
+    runs = [oracle_run(t) for t in TICKETS[:5]]
+    runs[1] = replace(runs[1], snapshots=runs[1].snapshots[1:])
+    runs[2] = replace(runs[2], failure="timeout")
+    first, *rest = runs[3].snapshots
+    runs[3] = replace(runs[3], snapshots=(replace(first, facts=()), *rest))
+    runs[4] = replace(runs[4], detail={"unread": [[2, "truncated"]]})
+    rows = summarise(TICKETS[:5], runs, boot=10)["methods"]["event_memory"]
+    assert rows["correct_commitment_tickets"]["value"] == 0.4
+    assert rows["correct_tickets"]["value"] == 0.2
+
+
 def test_a_worse_method_is_compared_with_a_paired_interval():
     good = [oracle_run(t) for t in TICKETS]
 

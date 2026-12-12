@@ -57,6 +57,7 @@ from .events import Event
 from .extract.cost import Usage
 from .extract.extractor import Reader, gives_up, read_event, unread
 from .store.store import Hold, Store
+from .store.worker import retry_delay
 
 log = logging.getLogger(__name__)
 
@@ -162,7 +163,7 @@ class Pipeline:
 
     def _retry_at(self, attempts: int, now: datetime) -> datetime:
         """When to try again after ``attempts`` failures: the delay doubles up to the cap."""
-        return now + min(self.retry_base * 2**attempts, self.retry_cap)
+        return now + retry_delay(self.retry_base, self.retry_cap, attempts)
 
     def run(
         self,

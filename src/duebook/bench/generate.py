@@ -112,6 +112,8 @@ class GoldCommitment:
     #: The message that settled it: delivery or confirmation (KEPT), the
     #: cancellation (CANCELLED) or the renegotiation (RENEGOTIATED).
     resolved_seq: int | None = None
+    # The work happened, but the transcript contains only the debtor's report.
+    report_only: bool = field(default=False, metadata={"omit_default": True})
 
     def closed(self, seq: int) -> bool:
         """No longer owed after event ``seq``, for whatever reason."""
@@ -888,10 +890,12 @@ def _confirm(b: _Builder, role: Role, promise, seq: int) -> None:
     _settled(b, seq, b.say(role, f"{confirmation}!", proposal))
 
 
-def _settled(b: _Builder, seq: int, at_seq: int) -> None:
+def _settled(b: _Builder, seq: int, at_seq: int, *, report_only: bool = False) -> None:
     """Record in the label of the promise made at ``seq`` the message that settled it."""
     index = next(i for i, c in enumerate(b.commitments) if c.seq == seq)
-    b.commitments[index] = replace(b.commitments[index], resolved_seq=at_seq)
+    b.commitments[index] = replace(
+        b.commitments[index], resolved_seq=at_seq, report_only=report_only
+    )
 
 
 def _vague_promise(plan: _Plan, promise, at: datetime) -> None:
@@ -961,16 +965,16 @@ def _twin_promises(plan: _Plan, kind, at: datetime) -> None:
 
 IMPLICIT_PROMISES = (
     ("пришлю ссылку на встречу для {obj}", "ссылка на встречу для {obj} будет в чате",
-     "Ссылка на встречу для {obj}: https://meet.example/{code}"),
+     "Ссылка на встречу для {obj}: https://meet.example/{code}", False),
     ("пришлю счёт для {obj}", "счёт для {obj} появится в переписке",
-     "Счёт для {obj} во вложении: invoice-{code}.pdf"),
+     "Счёт для {obj} во вложении: invoice-{code}.pdf", False),
     ("установлю обновление для {obj}", "обновление для {obj} поставим",
-     "Обновление для {obj} установлено"),
+     "Обновление для {obj} установлено", True),
 )
 
 
 def _implicit_promises(plan: _Plan, kind, at: datetime) -> None:
-    action, restated, delivery = kind
+    action, restated, delivery, report_only = kind
     phrase, expr = _date_deadline(at, 3, plan.cal)
     due_at = resolve(expr, at, plan.cal).due_at
     objects = plan.rng.sample(("тестового контура", "промышленного контура"), 2)
@@ -1002,7 +1006,7 @@ def _implicit_promises(plan: _Plan, kind, at: datetime) -> None:
         def fulfil(b: _Builder, p=promise, m=made) -> None:
             seq = b.say(Role.AGENT, p[3], ResolveCommitment(f"e{m[0]}#0", p[3], _wording(p)),
                         verbatim=True)  # fmt: skip
-            _settled(b, m[0], seq)
+            _settled(b, m[0], seq, report_only=report_only)
             b.beats.append(GoldBeat(Beat.IMPLICIT_FULFILMENT, seq))
 
         delivered = plan.within(at + timedelta(hours=28), due_at - timedelta(hours=8), Role.AGENT)
