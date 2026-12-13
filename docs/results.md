@@ -1,5 +1,53 @@
 # Results: event memory against the baselines
 
+## Related promises and replacement dates (closing rules 10)
+
+We reran the 48 handoffs below with the same labels, method, model and
+checkpoints. We reused cached responses for identical requests and asked
+the model again for changed requests. This is a development comparison.
+
+| Measure | Merged #41 | Rules 10 |
+| --- | ---: | ---: |
+| Both checkpoints correct | 38/48 | 41/48 |
+| Handoff correct | 43/48 | 44/48 |
+| Final exact states among matches | 48/58 | 51/58 |
+| Breaches correct / extra / missed | 20 / 6 / 0 | 20 / 3 / 0 |
+| Claim reviews correct / extra / missed | 7 / 3 / 2 | 7 / 3 / 2 |
+
+Exactly three final notice keys disappeared and none appeared. S01 recognized
+receipt of the inspection notes, S06 kept the black piano open after the
+white one was tuned, and E04 kept Friday's pickup breach after the move
+from Wednesday. No passing ticket regressed. S05 still merged two illustrations.
+E06 accounts for two extras because the verifier rejected individual claims
+for a pair of statements ([proposal 0009](decisions/0009-joint-claims.md)).
+S07 accounts for one. The label assumes a final report after monitoring.
+The text also permits an interim report on the earlier Wednesday.
+
+### New checks for missed breaches
+
+We labeled [eight more handoffs](review/related-alerts.json) before running
+them, using the same format and schedule with four workers. Each contains
+overdue work. The 48 messages share no four-token sequence with the sources
+screened below or the previous 48 handoffs. The same author wrote both the
+changes and the cases.
+
+| Stage | Both checkpoints correct | Breaches correct / extra / missed |
+| --- | ---: | ---: |
+| First run | 6/8 | 11 / 2 / 0 |
+| After adjusting pickup inflections | 7/8 | 11 / 1 / 0 |
+
+The second run is a regression check. C08 now recognizes the plural noun
+after a date change. C01 still flags a received service certificate because
+the receipt shares more words with the outstanding pump service. Across
+both samples no matched promise was incorrectly closed and no run or
+message failed. These small, targeted samples cannot establish pilot recall.
+
+Replaying the original 48 sets of proposals under rules 9 reproduced every
+final card. Under rules 10, stored proposals for test5 and test6-implicit
+reproduced the previous 177 checkpoints across 40 tickets. The same test5
+waybill (M0006) still gets a claim review in place of a labeled breach at
+two checkpoints. The two local exploratory tickets also replayed unchanged.
+
 ## Original bilingual handoffs on PR #41
 
 We froze the revised reader at `e622266`, then wrote and labeled

@@ -66,6 +66,7 @@ from .closing import (
     confirms,
     confirms_reply,
     denies,
+    exact_subject,
     names_beyond,
     names_dropped,
     names_other,
@@ -73,6 +74,7 @@ from .closing import (
     overlap,
     quote_identifies,
     restates,
+    same_pickup,
     shares_name,
     vouches,
 )
@@ -153,7 +155,7 @@ GUARDED = frozenset({Reason.TARGET_MISMATCH, Reason.NOT_ABOUT_TARGET, Reason.AMB
 #: close may not name another thing; 4 promise identity (decision 0003);
 #: 5 identifier slots hold a set (decision 0005); 6 an unconfirmed claim is checked, and a
 #: confirmation aimed at something that is not an open promise is suggested (decision 0006).
-RULES = 9
+RULES = 10
 
 
 @dataclass(frozen=True, slots=True)
@@ -523,8 +525,11 @@ def _make_commitment(
             return card, [Reason.UNKNOWN_TARGET]
         if not old.unresolved:
             return card, [Reason.ALREADY_RESOLVED]
-        refused = _check_close(old, _rivals(card, old), (p.quote, p.action), p.target_quote,
-                               guards, p.verification, event.text, restates=True)  # fmt: skip
+        rivals = _rivals(card, old)
+        move = (guards.rules >= 10 and guards.verifier and not rivals
+                and _explicit_move(old, p, event, due, cal))
+        refused = _check_close(old, rivals, (p.quote, p.action), p.target_quote,
+                               guards, p.verification, event.text, restates=not move)
         if refused is not None:
             # The new promise was made and is kept; the old one is NOT retired
             # on this evidence, only marked as possibly replaced.
@@ -560,6 +565,25 @@ def _make_commitment(
         for c in card.commitments
     )
     return replace(card, commitments=(*commitments, commitment)), reasons
+
+
+def _explicit_move(old: Commitment, p: MakeCommitment, event: MessagePosted,
+                   due: Due | None, cal: WorkCalendar) -> bool:
+    """A verified change from one named day to another can restate the job as a noun."""
+    if (not event.public or not old.due or not due or old.action != p.action
+            or old.state is not CommitmentState.OPEN or due.deadline == old.due.deadline
+            or min(old.due.confidence, due.confidence) < Confidence.HIGH
+            or not p.reconciliation or p.reconciliation.verdict is not Verdict.YES
+            or not vouches(p.verification, event.text) or p.verification.evidence_quote != p.quote
+            or p.quote != event.text.strip() or denies(event.text)):
+        return False
+    move = re.fullmatch(r"(.+) переносим со? (\w+) (на \w+)[.!]?", p.quote, re.I)
+    if not move or _norm(move[3]) != _norm(p.due_quote):
+        return False
+    previous = parse_due(move[2])
+    return (isinstance(previous, WeekdayRef) and isinstance(due.expr, WeekdayRef)
+            and resolve(previous, event.at, cal).due_at == old.due.deadline.due_at
+            and same_pickup(move[1], old.source.quote, old.due.quote))
 
 
 def _repeat(card, target, source, guards) -> tuple[Card, list[Reason]]:
@@ -723,8 +747,12 @@ def _resolve_commitment(
     if context and guards.exact_context and names_beyond(context.quote, _wording(c)):
         refused: Reason | None = Reason.CONTEXT_NAMES_OTHER
     else:
-        refused = _check_close(c, _rivals(card, c), said, p.target_quote, guards,
-                               p.verification, event.text)  # fmt: skip
+        rivals = _rivals(card, c)
+        distinguish = (guards.rules >= 10 and guards.verifier and event.public
+                       and not p.context_quote and p.quote in event.text
+                       and vouches(p.verification, event.text))
+        refused = _check_close(c, rivals, said, p.target_quote, guards,
+                               p.verification, event.text, distinguish=distinguish)
     if refused is not None:
         hint = Suggestion(Closure.RESOLVED, source, refused.value)
         return _put_commitment(card, _suggest(c, hint)), [refused]
@@ -892,6 +920,7 @@ def _check_close(
     verification: Verification | None = None,
     message: str = "",
     restates: bool = False,
+    distinguish: bool = False,
 ) -> Reason | None:
     """Require evidence about this target, and no rival, before suppressing its alerts."""
     if guards.target and not quote_identifies(target_quote, target.source.quote):
@@ -909,8 +938,24 @@ def _check_close(
         return Reason.NOT_ABOUT_TARGET
     if guards.relevance and restates and names_other(text, _wording(target)):
         return Reason.NOT_ABOUT_TARGET
-    if guards.ambiguity and any(overlap(text, _wording(r)) >= max(fit, 1) for r in rivals):
-        return Reason.AMBIGUOUS_TARGET
+    if guards.ambiguity and rivals:
+        best = max(overlap(text, _wording(r)) for r in rivals)
+        if best > fit:
+            return Reason.AMBIGUOUS_TARGET
+        tied = best == fit and best > 0
+        # A generic verb like "send" cannot settle a tie between two named subjects.
+        if distinguish and best >= 2 * NAMING:
+            names = overlap(text, _wording(target), generic=False)
+            other = max(overlap(text, _wording(r), generic=False) for r in rivals)
+            if other > names:
+                return Reason.AMBIGUOUS_TARGET
+            tied |= other == names
+        if tied and not (
+            distinguish and verification
+            and exact_subject(target.source.quote, verification.evidence_quote, message,
+                              map(_wording, rivals), target_quote, text)
+        ):
+            return Reason.AMBIGUOUS_TARGET
     return None
 
 

@@ -184,7 +184,7 @@ def _generic(s: Stem) -> bool:
 NAMING, GENERIC_WEIGHT = 2, 1
 
 
-def overlap(text: str, target: Iterable[str]) -> int:
+def overlap(text: str, target: Iterable[str], *, generic: bool = True) -> int:
     """How much of ``text`` occurs, in some form, in ``target``.
 
     Each distinct shared word counts once: two points when it names something
@@ -192,9 +192,9 @@ def overlap(text: str, target: Iterable[str]) -> int:
     "отправим"). A generic verb alone can still tie a close to a promise that
     was worded with nothing else — but never outweighs a word that names.
     """
-    theirs = [s for t in target for s in content(t, generic=True)]
+    theirs = [s for t in target for s in content(t, generic=generic)]
     seen: dict[str, int] = {}
-    for s in content(text, generic=True):
+    for s in content(text, generic=generic):
         if s.head not in seen and any(s.meets(t) for t in theirs):
             seen[s.head] = GENERIC_WEIGHT if _generic(s) else NAMING
     return sum(seen.values())
@@ -209,6 +209,23 @@ def names_other(text: str, target: Iterable[str]) -> bool:
     """
     added, dropped = _differences(text, target)
     return bool(added) and bool(dropped)
+
+
+def same_pickup(subject: str, original: str, day: str) -> bool:
+    """Compare each word of the pickup object, independent of the model's label."""
+    before = _ws(original).removeprefix(_ws(day) + " ").rstrip(".!")
+    pickup = re.fullmatch(r"забер(?:ем|у) ([а-я ]+)", before.removesuffix(" с вашего адреса"))
+    moved = re.fullmatch(r"забор ([а-я ]+)", _ws(subject))
+    if not pickup or not moved:
+        return False
+    old, new = pickup[1].split(), moved[1].split()
+    if len(old) != len(new) or len(content(pickup[1])) < 2:
+        return False
+    # Accusative to genitive plural. A shared five-letter stem can hide a different item.
+    endings = (("ы", ""), ("цы", "цов"), ("ки", "ок"), ("ые", "ых"), ("ие", "их"))
+    return all(a == b or any(a.endswith(x) and len(a) - len(x) >= 4
+                             and a.removesuffix(x) + y == b for x, y in endings)
+               for a, b in zip(old, new, strict=True))
 
 
 def restates(wording: Iterable[str], target: Iterable[str]) -> bool:
@@ -237,6 +254,32 @@ def names_dropped(text: str, target: Iterable[str]) -> bool:
 def shares_name(text: str, target: Iterable[str]) -> bool:
     names = [s for item in target for s in content(item)]
     return any(s.meets(t) for s in content(text) for t in names)
+
+
+def exact_subject(span: str, evidence: str, message: str, rivals: Iterable[Iterable[str]],
+                  *quotes: str) -> bool:
+    """A literal multiword subject can distinguish an otherwise tied pair of stems."""
+    terms = [s.word for s in content(span)]
+    names = set(terms)
+    # A short code can distinguish siblings even though it has no stem.
+    if len(names) < 2 or denies(message) or re.search(r"\d|\b[A-ZА-ЯЁ]\b", span):
+        return False
+    reported = re.search(r"\b(emailed|sent|came through|подтверждаю)\b", _ws(evidence))
+    if evidence not in message or not (confirms(evidence) or reported):
+        return False
+    mentioned = set(words(message))
+    if "?" in message or mentioned & (ACKNOWLEDGING | {"and", "or", "but", "и", "или", "но"}):
+        return False
+    # Require the words together, e.g. "inspection notes", not scattered in a reply.
+    phrase = r"(?<!\w)" + r"\s+".join(terms) + r"(?!\w)"
+    if not all(re.search(phrase, _ws(t)) for t in (span, evidence, *quotes)):
+        return False
+    for rival in rivals:
+        other = " ".join(rival)
+        rival_names = {s.word for s in content(other)}
+        if not names_dropped(other, (span,)) or len(mentioned & rival_names) >= len(names):
+            return False
+    return True
 
 
 def names_beyond(question: str, target: Iterable[str]) -> bool:

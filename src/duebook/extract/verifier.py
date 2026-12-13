@@ -20,6 +20,7 @@ from ..closing import (
     asks_to_confirm,
     confirms_reply,
     denies,
+    exact_subject,
     overlap,
     quote_identifies,
     shares_name,
@@ -313,10 +314,11 @@ class VerifyingReader:
                 else:
                     verdict, cost, provider = self.verifier.verify(target, p, event)
                     p = replace(p, verification=verdict)
-                    if isinstance(p, ResolveCommitment):
-                        p = _literal_target(p, target, card, event)
-                        if verdict.delivery_quote:
-                            p = replace(p, delivered=verdict.verdict is Verdict.YES)
+                    if isinstance(p, ResolveCommitment) and verdict.delivery_quote:
+                        p = replace(p, delivered=verdict.verdict is Verdict.YES)
+                # The context verifier can select a different promise and find direct evidence.
+                if isinstance(p, ResolveCommitment) and verdict.verdict is Verdict.YES:
+                    p = _literal_target(p, card.commitment(p.commitment_id), card, event)
                 spent += cost
                 providers[provider or "unknown"] += 1
                 if verdict.error:
@@ -506,11 +508,20 @@ def _literal_target(p: ResolveCommitment, target: Commitment, card: Card,
         return p
     verb, _, span = p.target_quote.strip().partition(" ")
     pattern = _DELIVERY_VERBS.get(verb.casefold())
-    if not pattern or not shares_name(p.verification.evidence_quote, (span,)):
+    if not shares_name(p.verification.evidence_quote, (span,)):
         return p
-    if any(c.unresolved and c.id != target.id and c.owner.side is target.owner.side
-           and shares_name(span, (c.source.quote, c.action)) for c in card.commitments):
-        return p
+    rivals = [(c.source.quote, c.action) for c in card.commitments
+              if c.unresolved and c.id != target.id and c.owner.side is target.owner.side]
+    if not pattern or any(shares_name(span, r) for r in rivals):
+        if (p.target_quote != target.action
+                or not exact_subject(span, p.verification.evidence_quote, event.text, rivals,
+                                     p.quote)):
+            return p
+        # A Russian action label uses the infinitive where the speaker used the future.
+        if not pattern:
+            if not re.fullmatch(r"[а-яё]{4,}ить", verb, re.I):
+                return p
+            pattern = re.escape(verb[:-3]) + r"(?:им|у|ю)"
     # Match the entire tail, allowing only the recorded deadline to be left out.
     due = re.escape(target.due.quote) if target.due and target.due.quote else ""
     tail = rf"(?:\s+{due})?" if due else ""
