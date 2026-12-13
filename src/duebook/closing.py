@@ -328,6 +328,22 @@ def nothing_received(text: str, target: Iterable[str] | None = None) -> bool:
     )
 
 
+def still_blocked(text: str, target: Iterable[str] | None = None) -> bool:
+    """A continuing block contradicts an unlock, not every promise about the account."""
+    statement = _ws(text)
+    if re.search(r"\?|\b(?:если|но|вчера|раньше|тогда|пока|был[аио]?|не|друг\w*)\b", statement):
+        return False
+    result = re.search(
+        r"(?:^|[,.!] )([а-я]+) (?:остал(?:ся|ась|ось|ись)|по-прежнему|все еще) "
+        r"заблокирован[аоы]?[.!]?$",
+        statement,
+    )
+    if not result or target is None:
+        return bool(result)
+    wording = _ws(" ".join(target))
+    return bool(re.search(r"\bразблокир", wording)) and result[1] in words(wording)
+
+
 _REPORTED = re.compile(
     r"\b(sent|emailed|mailed|uploaded|shipped|dispatched|delivered|completed|"
     r"(?:отправил|выслал|загрузил|передал|доставил|завершил)[аи]?|"
