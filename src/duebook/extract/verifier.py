@@ -29,6 +29,7 @@ from ..closing import (
 from ..events import Event, MessagePosted, PromiseCheck, other_side
 from ..proposals import (
     CancelCommitment,
+    ClaimPair,
     MakeCommitment,
     Proposal,
     ResolveCommitment,
@@ -36,7 +37,7 @@ from ..proposals import (
     Verdict,
     Verification,
 )
-from ..reducer import identity_candidates
+from ..reducer import identity_candidates, joint_candidate
 from ..temporal import WorkCalendar
 from .client import DEFAULT_MODEL, ChatClient, ModelError, call_kind
 from .cost import Usage
@@ -207,6 +208,21 @@ class Verifier:
         verdict, usage, provider, _ = self._ask(messages, schema, "verdict")
         return verdict, usage, provider
 
+    def verify_pair(self, pair: ClaimPair, card: Card) -> tuple[Verification, Usage, str | None]:
+        prompt = (
+            "Does the debtor explicitly report having completed BOTH of these obligations? "
+            "A collective reference must identify exactly these two items and the promised "
+            "action for each. Reject partial work, plans, different recipients, questions, "
+            "negation, unrelated items and mere preparation. If unsure say unsure. "
+            "If yes, copy the entire report verbatim into evidence_quote."
+        )
+        data = {"obligations": [_description(card.commitment(i)) for i in pair.ids],
+                "report": pair.quote}
+        messages = [{"role": "system", "content": prompt},
+                    {"role": "user", "content": json.dumps(data, ensure_ascii=False)}]
+        verdict, cost, provider, _ = self._ask(messages, VERIFY_SCHEMA, "pair_verdict")
+        return verdict, cost, provider
+
     def verify_context(
         self, candidates: list[Commitment], proposal: ResolveCommitment, event: MessagePosted,
         previous: MessagePosted,
@@ -292,16 +308,30 @@ class VerifyingReader:
         ):
             return extraction
         pending = extraction.proposals
+        spent, proposals = Usage(), []
+        providers: Counter[str] = Counter()
+        failures = 0
+        pair = joint_candidate(card, event)
+        if pair and not extraction.malformed and all(
+            not isinstance(p, (MakeCommitment, CancelCommitment, ResolveCommitment))
+            or (isinstance(p, ResolveCommitment) and p.commitment_id in pair.ids
+                and not (p.verification or p.disputed or p.delivered or p.context_quote))
+            for p in pending
+        ):
+            verdict, cost, provider = self.verifier.verify_pair(pair, card)
+            spent += cost
+            providers[provider or "unknown"] += 1
+            failures += bool(verdict.error)
+            if verdict.verdict is Verdict.YES and verdict.evidence_quote == pair.quote:
+                pending = tuple(p for p in pending if not isinstance(p, ResolveCommitment))
+                pending = (*pending, replace(pair, verification=verdict))
         followup = None
-        if not any(isinstance(p, ResolveCommitment) for p in pending):
+        if not any(isinstance(p, (ResolveCommitment, ClaimPair)) for p in pending):
             reply = _possible_reply(card, event, previous) if previous else ()
             if reply:
                 pending = (*pending, *reply)
             elif followup := _claim_reply(card, event):
                 pending = (*pending, followup)
-        spent, proposals = Usage(), []
-        providers: Counter[str] = Counter()
-        failures = 0
         for p in pending:
             target = card.commitment(target_of(p) or "")
             if target is not None and target.unresolved and p.verification is None:

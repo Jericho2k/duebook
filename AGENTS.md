@@ -48,7 +48,9 @@ raises, in [decision 0006](docs/decisions/0006-unconfirmed-claims.md); how a
 promise's state is reconciled before it is acted on, in
 [decision 0007](docs/decisions/0007-promise-reconciliation.md); when a debtor's
 own message closes a promise, in
-[decision 0008](docs/decisions/0008-delivered-in-the-message.md).
+[decision 0008](docs/decisions/0008-delivered-in-the-message.md); when one
+debtor report can support two separate claims, in
+[decision 0009](docs/decisions/0009-joint-claims.md).
 
 If a task cannot be done well within these rules, do not change them. Do the
 part that fits, and write the proposed change as a decision record in

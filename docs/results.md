@@ -1,5 +1,78 @@
 # Results: event memory against the baselines
 
+## Two claims from one report (decision 0009)
+
+After freezing the implementation at `a2f4bb0`, we wrote and labeled
+[150 new synthetic handoffs](review/blind-handoffs.json), 75 per language,
+with 660 messages and 225 expected obligations. We ran that version first,
+then compared merged #42 (`3aefa24`) using the same cached responses for
+identical requests. Changed requests went back to DeepSeek V4.1 Flash.
+The last column includes changes prompted by these results.
+
+| Measure | Merged #42 | First run | Revised rerun |
+| --- | ---: | ---: | ---: |
+| Both checkpoints correct | 108/150 | 121/150 | 126/150 |
+| Handoff correct | 140/150 | 140/150 | 140/150 |
+| Final promises matched | 217/225 | 217/225 | 217/225 |
+| Exact final states among matches | 161/217 | 183/217 | 192/217 |
+| Breaches correct / extra / missed | 111 / 51 / 5 | 109 / 26 / 7 | 111 / 19 / 5 |
+| Claim reviews correct / extra / missed | 16 / 4 / 54 | 41 / 7 / 29 | 48 / 5 / 22 |
+| Breach precision | 68.5% | 80.7% | 85.4% |
+| Breach recall | 95.7% | 94.0% | 95.7% |
+
+N07 exposed a new failure. A report about last year's price lists downgraded
+two current breaches to reviews. We excluded historical wording and required
+an item name for each promise, allowing short plurals and Russian endings.
+The rerun restored both alerts. Compared with #42, exactly 32 breach keys
+disappeared, all in J, and no passing ticket regressed. One additional
+unnecessary claim review remains. No matched open or claimed promise was
+incorrectly marked fulfilled, cancelled or superseded.
+
+| Group | Merged #42 | First run | Revised rerun |
+| --- | ---: | ---: | ---: |
+| J · Joint reports | 0/30 | 14/30 | 18/30 |
+| N · Two outstanding items | 26/30 | 25/30 | 26/30 |
+| R · Single obligations | 27/30 | 27/30 | 27/30 |
+| D · Claims followed by replies | 26/30 | 26/30 | 26/30 |
+| H · Separate deadlines, answers and progress | 29/30 | 29/30 | 29/30 |
+
+The five misses shared with #42 were all in English. N06, N18 and N28 each
+had one combined promise for two items. Each still raised one breach. N02
+lost the second promise because its quote added a verb absent from the source
+span. In D02 the verifier recognized the denial but the reducer rejected
+“nothing was recovered” and kept a review. All matched deadlines were correct.
+Fourteen of the 19 extra breaches were in J. The revised version passed 60/75
+English and 66/75 Russian cases.
+
+### Separate check after the revision
+
+We then labeled [16 new timing cases](review/report-timing.json). All eight
+historical controls retained both breaches (16/16). On current reports,
+T10 and T15 each raised two extra breaches, and T13 merged two samples.
+Overall 13/16 passed, with 11/16 claim reviews and no extra reviews.
+On the earlier 48 handoffs, E06 now raises two reviews, giving 42/48 passes
+and 20 correct, one extra and zero missed breaches. The eight earlier
+pickup and receipt checks stayed at 7/8. All 56 previous final cards
+replayed unchanged under their original closing rules.
+
+### Scope and reproduction
+
+Use the April format and grading below, changing assignee 30 seconds before
+the first message from b. Run `event_memory` with 12 workers and capture
+traces. For each same-message pair use extraction order when dates tie.
+A combined promise matches at most one item. The score therefore counts a
+missing item even when an agent would see a shared alert. The [case-level
+exceptions](review/joint-outcomes.csv) give handoff / final states in label
+order, with + separating items. Omitted cases passed all applicable runs.
+There were no failed tickets, unread messages or extra promises.
+
+We screened complete messages and four-token sequences as below, also
+including the previous 56 handoffs, verifier source and guard tests. No
+match occurred against the screened material or between new messages.
+The same author wrote the implementation and cases. The set deliberately
+overrepresents pairs, uses short conversations and measures derived notices.
+An independent sample from the pilot population is still needed.
+
 ## Related promises and replacement dates (closing rules 10)
 
 We reran the 48 handoffs below with the same labels, method, model and
@@ -19,7 +92,7 @@ receipt of the inspection notes, S06 kept the black piano open after the
 white one was tuned, and E04 kept Friday's pickup breach after the move
 from Wednesday. No passing ticket regressed. S05 still merged two illustrations.
 E06 accounts for two extras because the verifier rejected individual claims
-for a pair of statements ([proposal 0009](decisions/0009-joint-claims.md)).
+for a pair of statements ([decision 0009](decisions/0009-joint-claims.md)).
 S07 accounts for one. The label assumes a final report after monitoring.
 The text also permits an interim report on the earlier Wednesday.
 

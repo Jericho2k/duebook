@@ -104,6 +104,16 @@ class ResolveCommitment:
 
 
 @dataclass(frozen=True, slots=True)
+class ClaimPair:
+    """One report about two promises. Neither can be claimed alone on this evidence."""
+
+    ids: tuple[str, str]
+    targets: tuple[str, str]
+    quote: str
+    verification: Verification | None = None
+
+
+@dataclass(frozen=True, slots=True)
 class CancelCommitment:
     commitment_id: str
     quote: str
@@ -183,6 +193,7 @@ Proposal = (
     AssertFact
     | MakeCommitment
     | ResolveCommitment
+    | ClaimPair
     | CancelCommitment
     | MakeConditional
     | SettleConditional

@@ -65,14 +65,17 @@ from .closing import (
     asks_to_confirm,
     confirms,
     confirms_reply,
+    content,
     denies,
     exact_subject,
     names_beyond,
     names_dropped,
     names_other,
+    names_pair_item,
     negated,
     overlap,
     quote_identifies,
+    reports_both,
     restates,
     same_pickup,
     shares_name,
@@ -94,6 +97,7 @@ from .proposals import (
     AskQuestion,
     AssertFact,
     CancelCommitment,
+    ClaimPair,
     MakeCommitment,
     MakeConditional,
     Proposal,
@@ -155,7 +159,7 @@ GUARDED = frozenset({Reason.TARGET_MISMATCH, Reason.NOT_ABOUT_TARGET, Reason.AMB
 #: close may not name another thing; 4 promise identity (decision 0003);
 #: 5 identifier slots hold a set (decision 0005); 6 an unconfirmed claim is checked, and a
 #: confirmation aimed at something that is not an open promise is suggested (decision 0006).
-RULES = 10
+RULES = 11
 
 
 @dataclass(frozen=True, slots=True)
@@ -267,8 +271,11 @@ def apply(
             continue
         source = Source(event.id, event.seq, event.author.id, event.author.side, proposal.quote)
         new_id = f"{event.id}#{index}"
-        card, reasons = _admit(card, event, proposal, source, new_id, text, cal, vocab, guards,
-                               previous)  # fmt: skip
+        if isinstance(proposal, ClaimPair):
+            card, reasons = _claim_pair(card, event, proposal, source, guards, proposals)
+        else:
+            card, reasons = _admit(card, event, proposal, source, new_id, text, cal, vocab, guards,
+                                   previous)  # fmt: skip
         rejections += [Rejection(proposal, reason) for reason in reasons]
 
     return Outcome(card, tuple(rejections))
@@ -723,8 +730,45 @@ def _record_update(card: Card, event: MessagePosted, c: Commitment | None,
         return card, [Reason.UNGROUNDED]
     return _put_commitment(card, replace(
         c, state=CommitmentState.OPEN, claimed_at=None, claim_checked=False,
-        resolution=None, disputes=(*c.disputes, Dispute(c.resolution, source)),
+        resolution=None, joint_with=None, disputes=(*c.disputes, Dispute(c.resolution, source)),
     )), []
+
+
+def joint_candidate(card: Card, event: MessagePosted) -> ClaimPair | None:
+    """Only the sole pair of open promises made together can share a report."""
+    if not event.public or not reports_both(event.text):
+        return None
+    pair = [c for c in card.commitments if c.unresolved and c.owner.side is event.author.side]
+    if len(pair) != 2:
+        return None
+    a, b = pair
+    if a.source.event_id != b.source.event_id or a.owner is not b.owner:
+        return None
+    for c in pair:
+        if (c.state is not CommitmentState.OPEN or c.disputes or c.source.seq >= event.seq
+                or not names_pair_item(event.text, c.source.quote)):
+            return None
+    if (_norm(a.source.quote) == _norm(b.source.quote)
+            or any(c.source.event_id == a.source.event_id and c not in pair
+                   and c.owner.side is a.owner.side for c in card.commitments)):
+        return None
+    return ClaimPair((a.id, b.id), (a.source.quote, b.source.quote), event.text.strip())
+
+
+def _claim_pair(card, event, p: ClaimPair, source, guards, proposals):
+    # A separate proposal about either item (including a veto) precludes the joint path.
+    if (guards.rules < 11 or not guards.verifier or not vouches(p.verification, event.text)
+            or p.verification.error or p.verification.evidence_quote != p.quote
+            or any(isinstance(q, (ResolveCommitment, MakeCommitment, CancelCommitment, Unreadable))
+                   for q in proposals)
+            or joint_candidate(card, event) != replace(p, verification=None)):
+        return card, [Reason.UNGROUNDED]
+    for target, sibling in zip(p.ids, reversed(p.ids), strict=True):
+        card = _put_commitment(card, replace(
+            card.commitment(target), state=CommitmentState.CLAIMED, claimed_at=event.at,
+            resolution=source, claim_checked=True, joint_with=sibling,
+        ))
+    return card, []
 
 
 def _resolve_commitment(
@@ -734,6 +778,14 @@ def _resolve_commitment(
     c = card.commitment(p.commitment_id)
     if c and c.disputes and event.seq <= c.disputes[-1].denial.seq:
         return card, [Reason.UNGROUNDED]
+    if guards.rules >= 11 and c and c.unresolved and c.joint_with:
+        # A receipt for an unidentified item stays ambiguous even after its twin closes.
+        sibling = card.commitment(c.joint_with)
+        names = {s.word for s in content(c.source.quote)}
+        names.difference_update(s.word for s in content(sibling.source.quote))
+        if (not any(s.word in names for s in content(p.quote))
+                or not p.disputed and (denies(event.text) or "?" in event.text)):
+            return card, [Reason.AMBIGUOUS_TARGET]
     if p.disputed or (p.partial and guards.rules >= 9):
         return _record_update(card, event, c, p, source, guards)
     if c is None or not c.unresolved:
