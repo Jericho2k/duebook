@@ -6,6 +6,31 @@
 - The Jira search went from 2,000 issues to 25 eligible cases to 4 selected bugs. The selected conversations were developer threads. [Jira intake code in PR #31](https://github.com/Jericho2k/duebook/pull/31)
 - The public-data survey found two long, readable support tickets, Mendeley M1 and M2. [Survey code in PR #30](https://github.com/Jericho2k/duebook/pull/30)
 
+## Short ticket checks
+
+We drew 16 previously untested tickets from the publisher-masked
+[Help Desk Tickets v3](https://doi.org/10.17632/btm76zndnt.3) release
+(CC BY 4.0). We excluded M1 and M2, private comments and uncertain speakers.
+We masked additional names, products and identifiers. The inputs and
+draft annotations remain local.
+
+We required type `Ticket`, 4–10 readable comments with known roles, both
+customer and agent, successful reconstruction and matching visible counts.
+An agent had to mention a future action or time such as “we will”,
+“tomorrow” or “by next”. Of 89 eligible tickets, we prioritized the ten
+with “tomorrow”, “by the end” or a weekday in a qualifying message. We
+sorted each group by SHA-256 of the ticket ID and took the first 16.
+This intentionally favours deadlines.
+
+All 16 loaded offline with 109 comments. Of 29 draft commitments, four
+had exact deadlines. We supplied each opening and its literal time phrase
+separately, withholding subsequent resolutions to isolate scheduling.
+All four resolved to the expected instant under the Asia/Amman calendar.
+All three past their deadline raised a breach and the future item stayed
+quiet. These checks cover parsing and scheduling only. The draft labels
+need independent review and no comments from this draw went to a model.
+There is no end-to-end breach score for this sample yet.
+
 ## Mendeley case study
 
 The publisher-masked public [Help Desk Tickets v3 release](https://doi.org/10.17632/btm76zndnt.3) supplied two tickets. M1 had 142 visible comments and M2 had 134.

@@ -1,5 +1,90 @@
 # Results: event memory against the baselines
 
+## Separate deliveries and negative results (closing rules 12)
+
+### Fresh comparison and receipt follow-up
+
+On [64 new synthetic tickets](review/delivery-denials.json), Duebook found
+12 more overdue items than merged #43. The first run added one false breach.
+After investigating it, we changed how the reader verifies a receipt naming
+one item. The last column is a rerun on known cases.
+
+| Measure | Merged #43 | First run | Receipt rerun |
+| --- | ---: | ---: | ---: |
+| Both checkpoints correct | 38/64 | 51/64 | 52/64 |
+| Handoff correct | 49/64 | 56/64 | 56/64 |
+| Final promises matched | 84/96 | 91/96 | 91/96 |
+| Correct final states | 71/96 | 84/96 | 85/96 |
+| Breaches correct / extra / missed | 44 / 1 / 16 | 56 / 2 / 4 | 56 / 1 / 4 |
+| Breach recall | 73.3% | 93.3% | 93.3% |
+| Breach precision | 97.8% | 96.6% | 98.2% |
+| Claim reviews correct / extra / missed | 16 / 10 / 2 | 16 / 3 / 2 | 16 / 3 / 2 |
+| Tickets with a correct breach | 33/42 | 40/42 | 40/42 |
+
+- W09 and W11 each lost a second obligation. The reader combined two ribbon
+  colours joined by “plus” and two inventories distinguished by cabin size.
+  Each ticket still raised one correct breach. W11 also added an undated
+  commitment for a request for access.
+- Y03 and Y10 raised reviews alone. The verified refund denial omitted the
+  sentence identifying the charge. The reader recorded the still-blocked
+  wallet as a fact and failed to dispute the earlier unlock claim.
+- X08 raised an extra breach in all runs because the reader missed the
+  report that one certificate had been sent. X13 gained a second alert
+  when the reader separated the curtains but recorded the receipt of one
+  as a fact. The follow-up requires verification of the full receipt and
+  a unique item name. Only X13 changed across all 286 synthetic tickets.
+
+No passing ticket regressed. All matched deadlines were correct, with no
+erroneous terminal states among matched outstanding promises. No run failed
+or left a message unread. Stored proposals reproduced every final card.
+The [case exceptions](review/delivery-outcomes.csv) show handoff / final
+states in label order. A combined promise fills at most one position.
+
+We froze `ca95e22` before writing and labeling the 64 tickets. They contain
+32 English and 32 Russian conversations, with 16 each for outstanding pairs,
+pairs with follow-ups, denials and controls. All 320 messages passed the
+screen below, including the previous 222 tickets, with no repeated message
+or four-token sequence. Use the April grading below with the handoff after
+message three and eight workers. DeepSeek V4.1 Flash ran first with an empty
+cache, then we compared `ace81ca` and reran the revision, reusing identical
+requests. The three runs together cost $0.04600.
+
+The same author wrote the implementation and cases. This deliberately
+difficult mix differs from the earlier 150. Compare versions within each
+set. The [16 new public tickets](real-world.md#short-ticket-checks) have
+local scheduling checks only. Pilot breach recall remains unknown.
+
+### Regression results
+
+We changed extraction first and then handling of denials. On the 150
+handoffs used to develop these fixes, the first step recovered four
+breaches. The second recovered the fifth. We reused model responses only
+when the entire request matched. The labels stayed fixed.
+
+| 150 handoffs | Merged #43 | Item changes | With denials |
+| --- | ---: | ---: | ---: |
+| Both checkpoints correct | 126/150 | 133/150 | 134/150 |
+| Promises found | 217/225 | 225/225 | 225/225 |
+| Correct final states | 192/225 | 202/225 | 203/225 |
+| Breaches correct / extra / missed | 111 / 19 / 5 | 115 / 19 / 1 | 116 / 19 / 0 |
+| Claim reviews correct / extra / missed | 48 / 5 / 22 | 52 / 3 / 18 | 52 / 2 / 18 |
+
+N02 lost a second quote when the reader copied a shared verb into it.
+N06, N18 and N28 each combined two independently owed deliveries. D02 now
+retains the verifier's longer quote naming the missing gallery alongside the
+denial. The extra breach count stayed level, but J23 lost an extra blanket
+alert while J09 gained one for the second label after joint verification
+failed. The second item used to be absent in J09.
+
+Across all 222 earlier synthetic tickets ten more passed and no passing ticket
+regressed. The 48 earlier handoffs went from 42 to 43 passes with S05 fixed.
+The eight related checks stayed at seven, and the 16 timing checks went from
+13 to 14 with T13 fixed. Those sets kept all 47 labeled breaches with six
+extras. The stored proposals reproduced every final card under its original
+rule version. The archived test5 and test6-implicit replays and the two
+earlier Mendeley replays stayed unchanged, including the test5 waybill
+that still gets a review.
+
 ## Two claims from one report (decision 0009)
 
 After freezing the implementation at `a2f4bb0`, we wrote and labeled

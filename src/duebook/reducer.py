@@ -73,6 +73,7 @@ from .closing import (
     names_other,
     names_pair_item,
     negated,
+    nothing_received,
     overlap,
     quote_identifies,
     reports_both,
@@ -159,7 +160,7 @@ GUARDED = frozenset({Reason.TARGET_MISMATCH, Reason.NOT_ABOUT_TARGET, Reason.AMB
 #: close may not name another thing; 4 promise identity (decision 0003);
 #: 5 identifier slots hold a set (decision 0005); 6 an unconfirmed claim is checked, and a
 #: confirmation aimed at something that is not an open promise is suggested (decision 0006).
-RULES = 11
+RULES = 12
 
 
 @dataclass(frozen=True, slots=True)
@@ -711,7 +712,14 @@ def _record_update(card: Card, event: MessagePosted, c: Commitment | None,
     if (p.disputed and c.resolution and quote_identifies(p.target_quote, c.resolution.quote)
             and shares_name(p.target_quote, _wording(c))):
         target = replace(c, source=c.resolution)
-    refused = _check_close(target, _rivals(card, c), (p.quote,), p.target_quote, guards)
+    # A short denial can leave its object in the verifier's longer literal evidence.
+    negative_result = (
+        guards.rules >= 12 and p.disputed and event.public
+        and nothing_received(event.text) and nothing_received(p.quote)
+        and nothing_received(evidence, _wording(c))
+    )
+    said = (evidence,) if negative_result else (p.quote,)
+    refused = _check_close(target, _rivals(card, c), said, p.target_quote, guards)
     if refused:
         return card, [refused]
     if p.partial:
@@ -725,9 +733,12 @@ def _record_update(card: Card, event: MessagePosted, c: Commitment | None,
         return card, [Reason.WRONG_PARTY]
     if c.state is not CommitmentState.CLAIMED or not c.resolution:
         return card, [Reason.UNKNOWN_TARGET]
-    if (event.seq <= c.resolution.seq or not denies(evidence) or not denies(p.quote)
+    denied = negative_result or (denies(evidence) and denies(p.quote))
+    if (event.seq <= c.resolution.seq or not denied
             or not shares_name(evidence, _wording(c))):
         return card, [Reason.UNGROUNDED]
+    if negative_result:
+        source = replace(source, quote=evidence)
     return _put_commitment(card, replace(
         c, state=CommitmentState.OPEN, claimed_at=None, claim_checked=False,
         resolution=None, joint_with=None, disputes=(*c.disputes, Dispute(c.resolution, source)),

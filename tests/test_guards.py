@@ -894,7 +894,7 @@ def invoice_pair():
     t.say(IVAN, "Tomorrow I'll send the valley invoice and the ridge invoice.",
           MakeCommitment(Party.AGENT, "send valley invoice", "send the valley invoice",
                          DayRef(1), "Tomorrow"),
-          MakeCommitment(Party.AGENT, "send ridge invoice", "the ridge invoice",
+          MakeCommitment(Party.AGENT, "send the ridge invoice", "the ridge invoice",
                          DayRef(1), "Tomorrow"))
     return t
 
@@ -1036,3 +1036,16 @@ def test_an_unsure_joint_verdict_keeps_individual_verification_and_accounts_for_
     assert p.verification.verdict is Verdict.NO
     t.say(IVAN, line, p)
     assert all(c.state is CommitmentState.OPEN for c in t.card.commitments)
+
+
+def test_receipt_may_drop_a_shared_verb_only_for_the_exact_second_item():
+    t = invoice_pair()
+    line = "The ridge invoice arrived"
+    resolve = ResolveCommitment("e1#1", line, "send the ridge invoice")
+    judge = StubJudge({"verdict": "yes", "evidence_quote": line})
+    reader = VerifyingReader(Fixed([resolve]), Verifier(judge, CAL))
+    (p,) = reader.extract(t.card, message(t, line)).proposals
+    assert p.target_quote == "the ridge invoice"
+    t.say(ANNA, line, p)
+    valley, ridge = t.card.commitments
+    assert valley.unresolved and ridge.state is CommitmentState.FULFILLED

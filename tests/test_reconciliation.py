@@ -17,7 +17,7 @@ from duebook.extract.extractor import Extraction, read_event
 from duebook.extract.prompt import render_card
 from duebook.extract.verifier import verifying_reader
 from duebook.lifecycle import AlertPolicy, deadline_checks, handoff_checks
-from duebook.proposals import MakeCommitment, ResolveCommitment, Verdict, Verification
+from duebook.proposals import AssertFact, MakeCommitment, ResolveCommitment, Verdict, Verification
 from duebook.reducer import Reason
 from duebook.settings import Settings
 from duebook.store import promise_check
@@ -380,6 +380,34 @@ def test_denial_cannot_choose_between_two_invoices():
     assert result.rejections[0].reason is Reason.AMBIGUOUS_TARGET
 
 
+def test_short_negative_result_uses_the_named_evidence_and_respects_historical_rules(store):
+    from duebook.lifecycle import NoticeKind, notices
+    from duebook.reducer import Guards
+
+    t = claimed_invoice()
+    before = t.card
+    line = "I checked for the invoice, nothing arrived."
+    p = replace(DISPUTE, quote="nothing arrived", verification=Verification(Verdict.YES, line))
+    t.wait(hours=3).say(ANNA, line, p)
+    (event, ps) = t.log[-1]
+    old = apply(before, event, ps, CAL, guards=Guards(rules=11))
+    assert old.card.commitments[0].state is CommitmentState.CLAIMED
+    assert t.card.commitments[0].disputes[0].denial.quote == line
+    assert [n.kind for n in notices(t.card, t.now)] == [NoticeKind.BREACHED]
+    persist(store, t)
+    assert store.replay(t.card.ticket_id) == t.card
+
+
+def test_unrelated_or_qualified_negative_results_cannot_turn_reviews_into_breaches():
+    t = claimed_invoice()
+    for line in ("Nothing arrived", "For my passport, nothing arrived",
+                 "Nothing arrived except the invoice", "What if nothing arrived for the invoice?",
+                 "The invoice arrived and nothing was wrong"):
+        proof = Verification(Verdict.YES, line)
+        t.say(ANNA, line, replace(DISPUTE, quote=line, verification=proof))
+    assert t.card.commitments[0].state is CommitmentState.CLAIMED
+
+
 def test_partial_work_is_recorded_once_across_message_and_handoff():
     from duebook.extract.schema import parse_output
 
@@ -426,3 +454,32 @@ def test_reader_checks_an_omitted_named_denial_against_the_claim():
                                                   Usage())
     result = read_event(verifying_reader(reader, judge, CAL), card, event)
     assert apply(card, event, result.proposals).card.commitments[0].state is CommitmentState.OPEN
+
+
+def test_a_receipt_recorded_as_a_fact_requires_the_full_verified_item():
+    t = Ticket()
+    t.say(IVAN, "I'll ship the wool blanket and the cotton blanket",
+          MakeCommitment(Party.COMPANY, "ship the wool blanket", "ship the wool blanket"),
+          MakeCommitment(Party.COMPANY, "ship the cotton blanket", "the cotton blanket"))
+    reader, judge = Mock(), Mock()
+    model = verifying_reader(reader, judge, CAL)
+
+    def receipt(line, verdict="yes", evidence=None):
+        card = t.card
+        t.say(ANNA, line)
+        event = t.log[-1][0]
+        reader.extract_with_context.return_value = Extraction((AssertFact("item", line, line),))
+        judge.complete_json.return_value = Completion(
+            {"verdict": verdict, "evidence_quote": evidence or line}, Usage()
+        )
+        proposals = read_event(model, card, event).proposals
+        return [c.state for c in apply(card, event, proposals).card.commitments]
+
+    open_pair = [CommitmentState.OPEN] * 2
+    line = "Only the cotton blanket arrived."
+    assert receipt("The blanket arrived.") == open_pair
+    assert receipt("The old cotton blanket arrived.") == open_pair
+    judge.complete_json.assert_not_called()
+    assert receipt(line, "no") == open_pair
+    assert receipt(line, evidence="blanket arrived.") == open_pair
+    assert receipt(line) == [CommitmentState.OPEN, CommitmentState.FULFILLED]
