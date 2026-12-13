@@ -550,3 +550,24 @@ def test_event_from_another_ticket_is_refused():
     event = MessagePosted(id="e1", ticket_id="T-2", seq=1, at=Ticket().now, author=ANNA, text="?")
     with pytest.raises(ValueError):
         apply(Card("T-1"), event, [], CAL)
+
+
+def test_dependent_weekday_follows_the_work_but_independent_weekday_can_be_today():
+    t = Ticket()
+    t.say(IVAN, "We will monitor until Friday, report on Monday and call on Monday.",
+          MakeCommitment(Party.COMPANY, "monitor", "monitor until Friday",
+                         WeekdayRef(4), "until Friday"),
+          MakeCommitment(Party.COMPANY, "report", "report on Monday",
+                         WeekdayRef(0), "on Monday", after_due_quote="until Friday"),
+          MakeCommitment(Party.COMPANY, "call", "call on Monday", WeekdayRef(0), "on Monday"))
+    assert [c.due.deadline.due_at.astimezone(MSK).day for c in t.card.commitments] == [15, 18, 11]
+    assert all(c.due.confidence is Confidence.HIGH for c in t.card.commitments)
+
+
+def test_invented_prerequisite_cannot_move_a_deadline():
+    t = Ticket()
+    result = t.say(IVAN, "We will report on Monday",
+                   MakeCommitment(Party.COMPANY, "report", "report on Monday",
+                                  WeekdayRef(0), "on Monday", after_due_quote="until Friday"))
+    assert reasons(result) == [Reason.DEADLINE_UNGROUNDED]
+    assert t.card.commitments[0].due is None

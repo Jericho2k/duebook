@@ -49,6 +49,7 @@ from .card import (
     ConditionalState,
     Confidence,
     Contradiction,
+    Dispute,
     Due,
     Fact,
     Party,
@@ -64,6 +65,7 @@ from .closing import (
     asks_to_confirm,
     confirms,
     confirms_reply,
+    denies,
     names_beyond,
     names_dropped,
     names_other,
@@ -103,7 +105,7 @@ from .proposals import (
 )
 from .slots import DEFAULT as DEFAULT_VOCABULARY
 from .slots import Vocabulary
-from .temporal import DueExpr, WorkCalendar, parse_due, resolve
+from .temporal import DueExpr, WeekdayRef, WorkCalendar, parse_due, resolve
 
 
 class Reason(StrEnum):
@@ -151,7 +153,7 @@ GUARDED = frozenset({Reason.TARGET_MISMATCH, Reason.NOT_ABOUT_TARGET, Reason.AMB
 #: close may not name another thing; 4 promise identity (decision 0003);
 #: 5 identifier slots hold a set (decision 0005); 6 an unconfirmed claim is checked, and a
 #: confirmation aimed at something that is not an open promise is suggested (decision 0006).
-RULES = 8
+RULES = 9
 
 
 @dataclass(frozen=True, slots=True)
@@ -500,7 +502,7 @@ def _make_commitment(
         # "You promised me a refund" is a customer's claim about the company,
         # not a promise by the company.
         return card, [Reason.OWNER_AUTHOR_MISMATCH]
-    due, reasons = _due(event, p.due, p.due_quote, p.quote, text, cal)
+    due, reasons = _due(event, p.due, p.due_quote, p.quote, text, cal, p.after_due_quote)
     old = next((c for c in card.commitments if _same_promise(c, p, due, guards)), None)
     if old is not None:
         return _repeat(card, old, source, guards)
@@ -573,7 +575,8 @@ def identity_candidates(card: Card, event: MessagePosted, p: MakeCommitment,
         return []
     if not p.quote.strip() or _norm(p.quote) not in _norm(event.text):
         return []
-    due, reasons = _due(event, p.due, p.due_quote, p.quote, _norm(event.text), cal)
+    due, reasons = _due(event, p.due, p.due_quote, p.quote, _norm(event.text), cal,
+                        p.after_due_quote)
     if any(_same_promise(c, p, due, Guards()) for c in card.commitments):
         return []
     candidates = [c for c in card.commitments if c.state is CommitmentState.OPEN
@@ -619,7 +622,7 @@ def _same_promise(c: Commitment, p: MakeCommitment, due: Due | None, guards: Gua
 
 def _due(
     event: MessagePosted, expr: DueExpr | None, due_quote: str, said: str, text: str,
-    cal: WorkCalendar,
+    cal: WorkCalendar, after_quote: str = "",
 ) -> tuple[Due | None, list[Reason]]:
     """Resolve the deadline and say how far it can be trusted.
 
@@ -637,7 +640,16 @@ def _due(
         return None, []
 
     try:
-        deadline = resolve(expr, event.at, cal)
+        after = None
+        if after_quote and isinstance(expr, WeekdayRef) and expr.week is None:
+            if not due_quote.strip():
+                return None, [Reason.DEADLINE_UNGROUNDED]
+            prefix = text.partition(_norm(due_quote))[0]
+            anchor = parse_due(after_quote)
+            if _norm(after_quote) not in prefix or anchor is None:
+                return None, [Reason.DEADLINE_UNGROUNDED]
+            after = resolve(anchor, event.at, cal).due_at
+        deadline = resolve(expr, event.at, cal, after=after)
     except ValueError:
         return None, [Reason.DEADLINE_INVALID]
     if deadline.due_at <= event.at:
@@ -646,11 +658,49 @@ def _due(
     confidence = Confidence.MEDIUM
     if model is not None and parsed is not None:
         try:
-            agrees = resolve(parsed, event.at, cal) == deadline
+            agrees = resolve(parsed, event.at, cal, after=after) == deadline
         except ValueError:
             agrees = False
         confidence = Confidence.HIGH if agrees else Confidence.LOW
     return Due(deadline, expr, confidence, due_quote), []
+
+
+def _record_update(card: Card, event: MessagePosted, c: Commitment | None,
+                   p: ResolveCommitment, source: Source, guards: Guards):
+    if c is None or not c.unresolved:
+        return card, [Reason.UNKNOWN_TARGET]
+    evidence = p.verification.evidence_quote if p.verification else ""
+    if (guards.rules < 9 or p.delivered or (p.partial and p.disputed)
+            or not vouches(p.verification, event.text)
+            or p.quote not in event.text or evidence not in event.text
+            or (p.quote not in evidence and evidence not in p.quote)):
+        return card, [Reason.UNGROUNDED]
+    # A denial may cite the claim itself rather than the original promise.
+    target = c
+    if (p.disputed and c.resolution and quote_identifies(p.target_quote, c.resolution.quote)
+            and shares_name(p.target_quote, _wording(c))):
+        target = replace(c, source=c.resolution)
+    refused = _check_close(target, _rivals(card, c), (p.quote,), p.target_quote, guards)
+    if refused:
+        return card, [refused]
+    if p.partial:
+        if not event.public or event.author.side is not c.owner.side:
+            return card, [Reason.WRONG_PARTY]
+        if any(s.event_id == source.event_id for s in c.progress):
+            return card, []
+        return _put_commitment(card, replace(c, progress=(*c.progress, source))), []
+
+    if other_side(event) is not c.owner.side:
+        return card, [Reason.WRONG_PARTY]
+    if c.state is not CommitmentState.CLAIMED or not c.resolution:
+        return card, [Reason.UNKNOWN_TARGET]
+    if (event.seq <= c.resolution.seq or not denies(evidence) or not denies(p.quote)
+            or not shares_name(evidence, _wording(c))):
+        return card, [Reason.UNGROUNDED]
+    return _put_commitment(card, replace(
+        c, state=CommitmentState.OPEN, claimed_at=None, claim_checked=False,
+        resolution=None, disputes=(*c.disputes, Dispute(c.resolution, source)),
+    )), []
 
 
 def _resolve_commitment(
@@ -658,6 +708,10 @@ def _resolve_commitment(
     previous: MessagePosted | None,
 ) -> tuple[Card, list[Reason]]:
     c = card.commitment(p.commitment_id)
+    if c and c.disputes and event.seq <= c.disputes[-1].denial.seq:
+        return card, [Reason.UNGROUNDED]
+    if p.disputed or (p.partial and guards.rules >= 9):
+        return _record_update(card, event, c, p, source, guards)
     if c is None or not c.unresolved:
         refused = Reason.UNKNOWN_TARGET if c is None else Reason.ALREADY_RESOLVED
         if guards.claims and guards.relevance:  # a suggestion is the guards' evidence

@@ -264,6 +264,11 @@ def negated(text: str) -> bool:
     return bool(_NEGATIONS & set(words(text)))
 
 
+def denies(text: str) -> bool:
+    """Count contracted negatives in addition to standalone negative words."""
+    return negated(text) or bool(re.search(r"n['’]t\b", text, re.I))
+
+
 def confirms(text: str) -> bool:
     """Does the text say that something was done (not merely thank)?"""
     return any(w.startswith(c) for w in words(text) for c in CONFIRMING)

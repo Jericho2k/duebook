@@ -192,6 +192,9 @@ class _Writer:
         for repeat in c.repeats:
             parts.append(f"повторено в сообщении №{repeat.seq}")
             sources.append(repeat)
+        for dispute in c.disputes:
+            parts.append(f"отчёт {self.ref(dispute.claim)} оспорен {self.ref(dispute.denial)}")
+            sources.extend((dispute.claim, dispute.denial))
         for progress in c.progress:
             parts.append(f"частично выполнено {self.ref(progress)}")
             sources.append(progress)

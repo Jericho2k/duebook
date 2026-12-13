@@ -703,6 +703,10 @@
     const sources = [source("Обещание", item.source)];
     if (item.activated_by) sources.push(source("Условие выполнено", item.activated_by));
     if (resolved) sources.push(source(resolution[resolved.kind] || "Решение", resolved.source));
+    for (const dispute of item.disputes || []) {
+      sources.push(source("Заявлено выполнение", dispute.claim), source("Оспорено", dispute.denial));
+    }
+    for (const progress of item.progress || []) sources.push(source("Частично выполнено", progress));
     if (item.resolution_context) sources.push(source("Контекст", item.resolution_context));
     sources.push(...(item.repeats ?? []), ...suggestionSources(item.suggestions));
     const status = lifecycle[item.status];

@@ -86,6 +86,11 @@ are working on it"); a prediction about what someone outside the speaker's \
 side will do ("банк обычно зачисляет деньги за 3 дня") — at most a fact; a \
 conditional offer — report it under conditionals.
 - "due_quote": the deadline phrase copied from the message, or null.
+- "after_due_quote": only if this action depends on an earlier one in THIS
+message and its deadline is a bare weekday. Copy the prerequisite's deadline
+phrase exactly. For "monitor until Friday and send a summary on Monday",
+the summary has due_quote "on Monday" and after_due_quote "until Friday".
+Independent actions, shared dates and explicit calendar dates use null.
 - "due": the deadline in structured form. NEVER compute a calendar date \
 yourself; describe what was said:
     "in 2 hours", "within 3 business days" -> kind "offset", amount, unit
@@ -122,8 +127,16 @@ investigation result, the requested test results, or the link to join a
 promised session. Propose resolved for that item. Check each sibling action
 separately. A test result does not confirm deployment to another environment.
 Use earlier claims or progress to identify the subject, never as new proof.
+progress — the owing party reports a concrete step already taken toward a listed
+commitment with work still outstanding. "Prepared the invoice but haven't sent it"
+is progress on sending it. Quote the step AND remaining work together. A plan or
+"still working on it" is insufficient. Never mark partial work resolved.
+disputed — the other side explicitly denies an unconfirmed claim of completion.
+"I did not receive the invoice" after "invoice sent" disputes that claim.
+Include the negation and subject. Silence, questions and generic thanks never
+dispute a claim. Never also mark the same item resolved.
 cancelled — the message says a listed commitment is no longer needed.
-For both: "id" is the commitment; "target_quote" is copied character for \
+For all these changes: "id" is the commitment; "target_quote" is copied character for \
 character from THAT commitment's "said" text in the record (not from the new \
 message) and shows which one it is; "quote" is the words of the new message \
 that name what was done or called off. Report every such statement: the \
@@ -228,6 +241,9 @@ def render_card(
         said = f' | said: "{c.source.quote}"'
         if c.progress:
             said += f' | progress #{c.progress[-1].seq}: "{c.progress[-1].quote}"'
+        if c.disputes:
+            denial = c.disputes[-1].denial
+            said += f' | disputed #{denial.seq}: "{denial.quote}"'
         if c.resolution:
             said += f' | unconfirmed claim #{c.resolution.seq}: "{c.resolution.quote}"'
         lines.append(
