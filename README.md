@@ -76,6 +76,9 @@ evidence of the subject and the action, even with one open promise. An unsure
 verdict or a failed verification leaves the deterministic checks in force.
 The stored verdict and the version of the closing rule let the log replay
 without calling a model. [Closing rule decision](docs/decisions/0001-verifier-veto.md).
+For [joint claims](docs/decisions/0009-joint-claims.md), the verifier checks
+one explicit report covering the only two open promises made together.
+Each gets its own review. A receipt that identifies neither item clears neither.
 `Guards(verifier=False)` ignores verdicts and contextual closes for measurement.
 
 [Decision 0007](docs/decisions/0007-promise-reconciliation.md) adds a reconciliation

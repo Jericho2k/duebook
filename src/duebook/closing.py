@@ -312,6 +312,25 @@ def denies(text: str) -> bool:
     return negated(text) or bool(re.search(r"n['’]t\b", text, re.I))
 
 
+def reports_both(text: str) -> bool:
+    """Require a completed action and explicit scope in a single affirmative statement."""
+    tokens = set(words(text))
+    return (
+        bool(tokens & {"both", "оба", "обе"})
+        and not denies(text) and not re.search(r"[?;]|[.!]\s+\S", text)
+        and not tokens & {"one", "only", "partial", "partially", "but", "except", "if", "will",
+                          "pending", "still", "could", "should", "would", "might", "waiting",
+                          "одну", "один", "только", "частично", "но", "кроме", "если", "будут",
+                          "ждут", "ожидают", "почти", "осталось"}
+        and bool(re.search(
+            r"\b(sent|emailed|mailed|uploaded|shipped|dispatched|delivered|completed|"
+            r"(?:отправил|выслал|загрузил|передал|доставил|завершил)[аи]?|"
+            r"отправлены|высланы|загружены|переданы|доставлены|завершены)\b",
+            _ws(text),
+        ))
+    )
+
+
 def confirms(text: str) -> bool:
     """Does the text say that something was done (not merely thank)?"""
     return any(w.startswith(c) for w in words(text) for c in CONFIRMING)

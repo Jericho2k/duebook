@@ -8,6 +8,7 @@ promise must stay open — still alerting — and the evidence must survive as a
 suggestion for a person to confirm.
 """
 
+from dataclasses import replace
 from datetime import timedelta
 
 import pytest
@@ -886,3 +887,132 @@ def test_an_uncertain_move_cannot_erase_the_original_breach(change):
     old, new = t.card.commitments
     assert old.unresolved and new.unresolved
     assert len(notices(t.card, t.now + timedelta(days=6))) == 2
+
+
+def invoice_pair():
+    t = Ticket()
+    t.say(IVAN, "Tomorrow I'll send the valley invoice and the ridge invoice.",
+          MakeCommitment(Party.AGENT, "send valley invoice", "send the valley invoice",
+                         DayRef(1), "Tomorrow"),
+          MakeCommitment(Party.AGENT, "send ridge invoice", "the ridge invoice",
+                         DayRef(1), "Tomorrow"))
+    return t
+
+
+def joint_report(t, line="Both invoices were sent.", verdict="yes"):
+    judge = StubJudge({"verdict": verdict, "evidence_quote": line})
+    msg = replace(message(t, line), author=IVAN)
+    result = VerifyingReader(Fixed([]), Verifier(judge, CAL)).extract(t.card, msg)
+    return result.proposals
+
+
+def test_a_verified_joint_report_raises_two_independent_reviews_and_replays(store):
+    from helpers import persist
+
+    t = invoice_pair()
+    line = "Both invoices were sent."
+    partial = [ResolveCommitment(c.id, line, c.source.quote, partial=True)
+               for c in t.card.commitments]
+    judge = StubJudge({"verdict": "yes", "evidence_quote": line})
+    reader = VerifyingReader(Fixed(partial), Verifier(judge, CAL))
+    result = reader.extract(t.card, replace(message(t, line), author=IVAN))
+    assert result.verifier_usage.calls == 1
+    (pair,) = result.proposals
+    assert pair.targets == ("send the valley invoice", "the ridge invoice")
+    t.say(IVAN, line, pair)
+    assert all(c.state is CommitmentState.CLAIMED and c.resolution.event_id == "e2"
+               for c in t.card.commitments)
+    alerts = notices(t.card, t.now + timedelta(days=3))
+    assert {n.commitment_id for n in alerts} == set(pair.ids)
+    assert all(n.kind.value == "claim_unconfirmed" and n.seq == 2 for n in alerts)
+    persist(store, t)
+    assert store.replay(t.card.ticket_id) == t.card
+    old = replay(t.card.ticket_id, t.log, CAL, guards=Guards(rules=10))
+    assert all(c.state is CommitmentState.OPEN for c in old.commitments)
+
+
+@pytest.mark.parametrize("line", [
+    "Were both invoices sent?", "Both invoices will be sent.", "Only one of both invoices sent.",
+    "Both invoices weren't sent.", "Both invoices partially uploaded.", "Both photos were sent.",
+    "One invoice sent.", "Both invoices are ready.",
+])
+def test_an_incomplete_or_unrelated_report_cannot_downgrade_either_breach(line):
+    t = invoice_pair()
+    (pair,) = joint_report(t)
+    forged = replace(pair, quote=line, verification=said("yes", line))
+    t.say(IVAN, line, forged)
+    assert [n.kind.value for n in notices(t.card, t.now + timedelta(days=3))] == ["breached"] * 2
+
+
+def test_a_third_obligation_or_different_sources_prevent_a_joint_claim():
+    t = invoice_pair()
+    promise(t, "send city invoice", "send city invoice", "send city invoice")
+    assert not joint_report(t)
+    t = Ticket()
+    for area in ("east", "west"):
+        line = f"send {area} invoice"
+        promise(t, line, line, line)
+    assert not joint_report(t)
+
+
+def test_an_individual_veto_blocks_the_pair_in_either_proposal_order():
+    t = invoice_pair()
+    (pair,) = joint_report(t)
+    veto = ResolveCommitment(pair.ids[0], pair.quote, pair.targets[0], said("no"))
+    msg = replace(message(t, pair.quote), author=IVAN)
+    for ps in ((veto, pair), (pair, veto)):
+        out = apply(t.card, msg, ps, CAL)
+        assert all(c.state is CommitmentState.OPEN for c in out.card.commitments)
+
+
+def test_joint_claim_requires_both_literal_targets_public_debtor_and_verified_whole_report():
+    t = invoice_pair()
+    (pair,) = joint_report(t)
+    msg = replace(message(t, pair.quote), author=IVAN)
+    for event, p in [
+        (msg, replace(pair, targets=pair.targets[::-1])),
+        (msg, replace(pair, verification=said("unsure", pair.quote))),
+        (msg, replace(pair, verification=said("yes", "sent"))),
+        (replace(msg, public=False), pair),
+        (replace(msg, author=ANNA), pair),
+    ]:
+        assert apply(t.card, event, [p], CAL).card.commitments == t.card.commitments
+
+
+def test_unidentified_receipt_stays_ambiguous_even_after_a_named_receipt():
+    t = invoice_pair()
+    (pair,) = joint_report(t)
+    t.say(IVAN, pair.quote, pair)
+    for line, i in [("One invoice arrived", 0), ("The ridge invoice arrived", 1),
+                    ("The invoice arrived", 0)]:
+        t.say(ANNA, line, ResolveCommitment(pair.ids[i], line, pair.targets[i], said("yes", line)))
+    valley, ridge = t.card.commitments
+    assert valley.state is CommitmentState.CLAIMED and ridge.state is CommitmentState.FULFILLED
+
+
+def test_a_named_denial_reopens_only_its_item_and_prevents_reclaiming_the_pair():
+    t = invoice_pair()
+    (pair,) = joint_report(t)
+    t.say(IVAN, pair.quote, pair)
+    line = "The valley invoice never arrived"
+    t.say(ANNA, line, ResolveCommitment(pair.ids[0], line, pair.targets[0],
+                                        said("yes", line), disputed=True))
+    t.say(IVAN, pair.quote, pair)
+    valley, ridge = t.card.commitments
+    assert valley.disputes and valley.state is CommitmentState.OPEN
+    assert ridge.state is CommitmentState.CLAIMED
+
+
+def test_an_unsure_joint_verdict_keeps_individual_verification_and_accounts_for_both_calls():
+    t = invoice_pair()
+    line = "Both invoices were sent."
+    proposal = ResolveCommitment("e1#0", line, "valley invoice")
+    judge = StubJudge({"verdict": "unsure", "evidence_quote": ""},
+                      {"verdict": "no", "evidence_quote": ""})
+    reader = VerifyingReader(Fixed([proposal]), Verifier(judge, CAL))
+    result = reader.extract(t.card, replace(message(t, line), author=IVAN))
+    assert result.verifier_usage.calls == 2
+    (p,) = result.proposals
+    assert p.verification.verdict is Verdict.NO
+    t.say(IVAN, line, p)
+    assert all(c.state is CommitmentState.OPEN for c in t.card.commitments)
