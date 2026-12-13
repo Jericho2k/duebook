@@ -9,12 +9,22 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 from collections import Counter
 from dataclasses import dataclass, field, replace
 from typing import Any
 
 from ..card import Card, Commitment
-from ..closing import NAMING, asks_to_confirm, confirms_reply, denies, overlap, shares_name, vouches
+from ..closing import (
+    NAMING,
+    asks_to_confirm,
+    confirms_reply,
+    denies,
+    overlap,
+    quote_identifies,
+    shares_name,
+    vouches,
+)
 from ..events import Event, MessagePosted, PromiseCheck, other_side
 from ..proposals import (
     CancelCommitment,
@@ -303,8 +313,10 @@ class VerifyingReader:
                 else:
                     verdict, cost, provider = self.verifier.verify(target, p, event)
                     p = replace(p, verification=verdict)
-                    if isinstance(p, ResolveCommitment) and verdict.delivery_quote:
-                        p = replace(p, delivered=verdict.verdict is Verdict.YES)
+                    if isinstance(p, ResolveCommitment):
+                        p = _literal_target(p, target, card, event)
+                        if verdict.delivery_quote:
+                            p = replace(p, delivered=verdict.verdict is Verdict.YES)
                 spent += cost
                 providers[provider or "unknown"] += 1
                 if verdict.error:
@@ -472,6 +484,38 @@ CHECK_SCHEMA = _reconciliation_schema(
 def _description(c: Commitment) -> list[str]:
     return [c.owner.side.value, c.action, c.source.quote,
             c.due.deadline.due_at.isoformat() if c.due else ""]
+
+
+# Keep the literal object when the reader copied an infinitive from the action
+# label or omitted the addressee. Never infer the object from the selected id.
+_DELIVERY_VERBS = {
+    "send": r"send(?: you)?",
+    "прислать": r"пришл(?:ю|ём|ем)",
+    "отправить": r"отправ(?:лю|им)",
+    "написать": r"напиш(?:у|ем)",
+    "сообщить": r"сообщ(?:у|им)",
+}
+
+
+def _literal_target(p: ResolveCommitment, target: Commitment, card: Card,
+                    event: MessagePosted) -> ResolveCommitment:
+    source = target.source.quote
+    if (p.disputed or p.partial or p.context_quote or not event.public
+            or quote_identifies(p.target_quote, source) or not vouches(p.verification, event.text)
+            or denies(p.verification.evidence_quote)):
+        return p
+    verb, _, span = p.target_quote.strip().partition(" ")
+    pattern = _DELIVERY_VERBS.get(verb.casefold())
+    if not pattern or not shares_name(p.verification.evidence_quote, (span,)):
+        return p
+    if any(c.unresolved and c.id != target.id and c.owner.side is target.owner.side
+           and shares_name(span, (c.source.quote, c.action)) for c in card.commitments):
+        return p
+    # Match the entire tail, allowing only the recorded deadline to be left out.
+    due = re.escape(target.due.quote) if target.due and target.due.quote else ""
+    tail = rf"(?:\s+{due})?" if due else ""
+    match = re.search(rf"\b{pattern}\s+({re.escape(span)}){tail}[.!?]*$", source, re.I)
+    return replace(p, target_quote=match[1]) if match else p
 
 
 def _leans_on(previous: MessagePosted | None, p: Proposal, target: Commitment) -> bool:

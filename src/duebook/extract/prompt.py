@@ -57,17 +57,24 @@ model X") — those are not changes.
 
 commitments — the speaker's side becomes accountable for something \
 happening, whoever does the work.
-- One entry per independently checkable outcome, even with one owner or date.
-"I'll retest the scanner and report the results" promises both a retest and a
-report. "We will monitor and inform you" likewise. A method, purpose or object
-of one action ("connect to deploy", "send a report with results") is not a
-second promise. Keep the actual action ("connect"), including its purpose.
+- First check the dates. Two actions with DIFFERENT explicit deadlines are
+always TWO commitments, even if the first is internal. "Check with dispatch
+today and respond tomorrow" -> check today, respond tomorrow.
+- Otherwise count outcomes owed to the recipient. Group internal information
+gathering with the answer it serves. Looking up a status, asking a colleague,
+checking with a department or forwarding a question AND reporting back is ONE
+promise to give the answer. Quote the whole sequence and keep the answer's
+deadline. "Узнаю у поставщика и сообщу цену" -> one action "сообщить цену".
+Also keep a method or purpose with its action ("connect to deploy").
+- Split independently owed work, even with one owner or date. A retest, repair,
+deployment or period of monitoring is work in its own right. If a separate
+report is promised too, emit BOTH. Separate documents are separate outcomes.
+"I'll retest the scanner and report the results tomorrow" -> two commitments,
+BOTH due tomorrow. Copy a single trailing shared deadline to BOTH items.
 - "quote": copy the distinct clause for each outcome ("retest the scanner",
 "report the results"). Name the shared object but keep the actions distinct:
 "retest scanner" and "report scanner results". Do not put one action's verb in
-the other action. Copy a shared deadline to each item it governs.
-Keep one quote for one outcome even when it takes several steps
-("Уточню на складе и напишу вам до пятницы").
+the other action.
 - "action": what will happen AND what it affects — the order, item, \
 workspace, refund or document by name ("вернуть деньги за чехол", \
 "восстановить доступ к пространству Альфа"), never just "вернуть деньги". \
@@ -137,8 +144,8 @@ Include the negation and subject. Silence, questions and generic thanks never
 dispute a claim. Never also mark the same item resolved.
 cancelled — the message says a listed commitment is no longer needed.
 For all these changes: "id" is the commitment; "target_quote" is copied character for \
-character from THAT commitment's "said" text in the record (not from the new \
-message) and shows which one it is; "quote" is the words of the new message \
+character from THAT commitment's "said" text. Never copy the action label.
+Keep pronouns, verb forms and qualifiers intact. "quote" is the words of the new message \
 that name what was done or called off. Report every such statement: the \
 record checks each close against the commitment's own words before it \
 accepts it, so do not hold one back.
