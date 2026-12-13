@@ -14,7 +14,7 @@ from dataclasses import dataclass, field, replace
 from typing import Any
 
 from ..card import Card, Commitment
-from ..closing import NAMING, asks_to_confirm, confirms_reply, overlap
+from ..closing import NAMING, asks_to_confirm, confirms_reply, overlap, shares_name, vouches
 from ..events import Event, MessagePosted, PromiseCheck, other_side
 from ..proposals import (
     CancelCommitment,
@@ -193,6 +193,10 @@ class Verifier:
             target = ids.get(str(data.get("id", "")).upper())
             quote, context = data.get("target_quote"), data.get("context_quote")
             if target and isinstance(quote, str) and quote and isinstance(context, str):
+                # Keep the subject and every qualifier. "Did" is an auxiliary,
+                # but the closing guard treats it as an extra naming word.
+                if previous.text.startswith(context) and context.casefold().startswith("did you "):
+                    context = context[len("did you "):]
                 proposal = replace(proposal, commitment_id=target.id, target_quote=quote,
                                    context_quote=context, quote=verdict.evidence_quote)
             else:
@@ -259,15 +263,21 @@ class VerifyingReader:
         ):
             return extraction
         pending = extraction.proposals
-        if previous is not None and not any(isinstance(p, ResolveCommitment) for p in pending):
-            pending = (*pending, *_possible_reply(card, event, previous))
+        followup = None
+        if not any(isinstance(p, ResolveCommitment) for p in pending):
+            reply = _possible_reply(card, event, previous) if previous else ()
+            if reply:
+                pending = (*pending, *reply)
+            elif followup := _claim_confirmation(card, event):
+                pending = (*pending, followup)
         spent, proposals = Usage(), []
         providers: Counter[str] = Counter()
         failures = 0
         for p in pending:
             target = card.commitment(target_of(p) or "")
             if target is not None and target.unresolved and p.verification is None:
-                if _leans_on(previous, p, target):
+                corroborating = p is followup
+                if not corroborating and _leans_on(previous, p, target):
                     candidates = [c for c in card.commitments
                                   if c.unresolved and c.owner.side is target.owner.side]
                     p, cost, provider = self.verifier.verify_context(candidates, p, event, previous)
@@ -283,6 +293,13 @@ class VerifyingReader:
                     failures += 1
                     log.warning("verifier failed for ticket %s event %s target %s (%s)",
                                 event.ticket_id, event.seq, target.id, verdict.model)  # fmt: skip
+                if corroborating:
+                    quote = verdict.evidence_quote
+                    if not (vouches(verdict, event.text) and quote in event.text
+                            and confirms_reply(quote)
+                            and shares_name(quote, (target.source.quote,))):
+                        continue
+                    p = replace(p, quote=quote)
             proposals.append(p)
         if not providers:
             return replace(extraction, proposals=tuple(proposals))
@@ -330,6 +347,9 @@ class VerifyingReader:
         data, _, cost = self._reconcile(
             event.kind.value, CHECK_PROMPT, CHECK_SCHEMA,
             {"promise": _description(target),
+             "other_open_actions": [c.action for c in card.commitments if c.unresolved
+                                    and c.id != target.id and c.owner.side is target.owner.side],
+             "missing_preceding_turn": event.context_gaps,
              "messages": [[m.id, m.author.side.value, m.text] for m in reversed(event.messages)]},
         )
         result, quote, target_quote = (data.get(k) for k in ("result", "quote", "target_quote"))
@@ -342,14 +362,11 @@ class VerifyingReader:
                                      evidence_id=data.get("id") or "", partial=result == "partial")
         if proof is None or not quote.strip() or quote not in proof.text:
             return Extraction((proposal,), usage=cost)
+        previous = None if proposal.partial else event.previous_turn(proof)
         context = data.get("context_quote")
-        if isinstance(context, str) and context and not proposal.partial:
-            previous = max((m for m in event.messages if m.seq < proof.seq and m.text.strip()
-                            and m.author.side is other_side(proof)), key=lambda m: m.seq,
-                           default=None)
-            if previous and context in previous.text:
-                proposal = replace(proposal, context_quote=context)
-        else:
+        if previous and isinstance(context, str) and context and context in previous.text:
+            proposal = replace(proposal, context_quote=context)
+        elif previous and not asks_to_confirm(previous.text):
             previous = None
         checked = self.verify_extraction(card, proof, previous, Extraction((proposal,), usage=cost))
         p = checked.proposals[0]
@@ -393,17 +410,26 @@ empty evidence_quote.
 
 
 CHECK_PROMPT = """
-Review one support promise and the public messages after it in chronological order.
+Review one promise against selected public messages in chronological order.
+Trace progress, the debtor's report and the other side's reply across turns.
+Check other_open_actions for rival targets, including other parts of the same request.
+A substantive answer can deliver a promised report. A report that work was performed
+elsewhere is evidence of a claim only: cite the debtor's words for verification.
+Do not infer completion of a related task or another deployment from it.
+Do not borrow context for ids in missing_preceding_turn. Messages may be omitted.
 Find a message showing that this exact promised action was completed. A delivered link, filename,
 or artifact can itself show completion when it is clearly the promised one. A plan, repeated
 promise, status enquiry, thanks, or a similar deliverable for a different order or environment
 is insufficient. Do not guess based on time or if more than one obligation fits the evidence.
 For kept or partial, give the evidence message id, its exact quote, and a target_quote copied
 verbatim from the promise's original wording. Partial means concrete progress with work remaining.
-Prefer the counterparty's confirmation when both sides mention the completion. For a short
+Prefer a matching counterparty confirmation. Never ignore a later contradiction. For a short
 confirmation that answers the other side's immediately preceding question, also quote that
-question as context_quote. Otherwise leave it empty. If there is no evidence, return open
-with all other fields empty. Only use the supplied messages.
+question as context_quote. For example, "Did you receive the X?" then "Yes" is kept:
+cite the reply id and "Yes", with the question as context. Preparing X without
+sending it is partial for a promise to send X. Unrelated later status pings do not
+undo a confirmation. Otherwise leave context_quote empty. If there is no evidence,
+return open with all other fields empty. Only use the supplied messages.
 """
 
 
@@ -432,6 +458,21 @@ def _leans_on(previous: MessagePosted | None, p: Proposal, target: Commitment) -
         return False
     named = overlap(p.quote, (target.source.quote,)) >= NAMING
     return previous.author.side is target.owner.side and (bool(p.context_quote) or not named)
+
+
+def _claim_confirmation(card: Card, event: MessagePosted) -> ResolveCommitment | None:
+    """A later receipt can corroborate an earlier claim even after unrelated turns."""
+    owing = other_side(event)
+    if owing is None or "?" in event.text or not confirms_reply(event.text):
+        return None
+    matches = [c for c in card.commitments if c.unresolved and c.owner.side is owing
+               and shares_name(event.text, (c.source.quote, c.action))]
+    if len(matches) != 1 or not matches[0].resolution:
+        return None
+    target = matches[0]
+    if not shares_name(event.text, (target.resolution.quote,)):
+        return None
+    return ResolveCommitment(target.id, event.text.strip(), target.source.quote)
 
 
 def _possible_reply(

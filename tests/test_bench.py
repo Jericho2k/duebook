@@ -37,15 +37,16 @@ from duebook.bench.generate import (
 )
 from duebook.bench.match import mentions
 from duebook.bench.result import checkpoints
-from duebook.bench.rewrite import acceptable
+from duebook.bench.rewrite import acceptable, with_rewritten_text
 from duebook.bench.run import fold, snapshots
 from duebook.bench.score import attribute, beat_outcomes
 from duebook.closing import overlap
-from duebook.events import MessagePosted, Role, Side
+from duebook.events import CheckKind, MessagePosted, Role, Side
 from duebook.extract import Completion, ModelError, Usage
 from duebook.extract.extractor import Extraction
 from duebook.proposals import MakeCommitment
 from duebook.reducer import Guards
+from duebook.store import promise_check
 from duebook.temporal import Offset, Unit
 
 TICKETS = generate(seed=7, count=120)
@@ -715,3 +716,23 @@ def test_a_product_code_is_kept_together_with_the_word_that_makes_it_a_model():
                           ticket.anchors[recorded.id])  # fmt: skip
     assert not acceptable(told.text, f"Мне пришёл заказ {dispute.values[0]}.",
                           ticket.anchors[told.id])  # fmt: skip
+
+
+@pytest.mark.parametrize("name, expected", [("test6-implicit", 98), ("test5", 127)])
+def test_last_handoff_can_still_see_the_delivery_if_the_reader_missed_it(name, expected):
+    split = SPLITS[name]
+    archive = json.loads((split.results / "tickets" / f"{name}.json").read_text())
+    checked = 0
+    for template in split.tickets():
+        ticket = with_rewritten_text(template, archive["tickets"][template.ticket_id]["texts"])
+        last = ticket.gold.handoffs[-1]
+        at = ticket.events[last - 1].at
+        card = fold(ticket, Oracle.of([ticket]), [last]).cards[last]
+        history = [e for e in reversed(ticket.events[:last]) if isinstance(e, MessagePosted)]
+        for g in ticket.gold.commitments:
+            if g.owner.side is Side.COMPANY and g.done(last):
+                c = next(c for c in card.commitments if c.source.seq == g.seq)
+                check = promise_check(card, c, CheckKind.HANDOFF, at, history)
+                assert g.resolved_seq in {m.seq for m in check.messages}
+                checked += 1
+    assert checked == expected

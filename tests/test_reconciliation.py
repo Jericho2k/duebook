@@ -14,13 +14,14 @@ from duebook.events import CheckKind
 from duebook.extract.client import Completion
 from duebook.extract.cost import Usage
 from duebook.extract.extractor import Extraction, read_event
+from duebook.extract.prompt import render_card
 from duebook.extract.verifier import verifying_reader
 from duebook.lifecycle import AlertPolicy, deadline_checks, handoff_checks
 from duebook.proposals import MakeCommitment, ResolveCommitment, Verdict, Verification
 from duebook.reducer import Reason
 from duebook.settings import Settings
 from duebook.store import promise_check
-from duebook.store.codec import decode_card, encode
+from duebook.store.codec import decode_card, decode_event, encode
 
 YES = Verification(Verdict.YES)
 PROMISE = "I will send the invoice"
@@ -207,3 +208,116 @@ def test_a_merged_repeat_cites_its_message_in_brief_and_review():
     review = _review_card(card, ticket, "https://example.test/1", START, AlertPolicy(), {})
     (source,) = review["commitments"][0]["repeats"]
     assert (source["label"], source["seq"], source["quote"]) == ("повторено в сообщении", 2, quote)
+
+
+def test_handoff_recovers_an_older_question_and_answer_after_filler(store):
+    ticket = Ticket()
+    ticket.say(IVAN, PROMISE, MakeCommitment(Party.AGENT, "send invoice", PROMISE))
+    question = "Did you receive the invoice?"
+    ticket.say(IVAN, question)
+    ticket.say(ANNA, "Yes")
+    for _ in range(10):
+        ticket.say(IVAN, "No news. " * 90)
+    ticket.say(ANNA, "private invoice", public=False)
+    ticket.assign(IVAN.id, OLGA.id)
+    store.schedule_checks = True
+    persist(store, ticket)
+    check = store.next_check(ticket.card)
+    assert [m.id for m in check.messages] == ["e13", "e3", "e2"]
+    assert all(m.public for m in check.messages)
+    judge, reconciler = Mock(), Mock()
+    reconciler.complete_json.return_value = Completion(
+        {"result": "kept", "id": "e3", "quote": "Yes", "target_quote": "invoice",
+         "context_quote": ""}, Usage()
+    )
+    judge.complete_json.return_value = Completion(
+        {"verdict": "yes", "id": "C1", "target_quote": "invoice",
+         "evidence_quote": "Yes", "context_quote": question}, Usage()
+    )
+    reader = verifying_reader(Mock(), judge, CAL, reconciler=reconciler)
+    answer = read_event(reader, ticket.card, check)
+    result = store.record(check, answer.proposals, now=ticket.now).card
+    assert result == store.replay(ticket.card.ticket_id)
+    (invoice,) = result.commitments
+    assert invoice.state is CommitmentState.FULFILLED
+    assert (invoice.resolution_context.seq, invoice.resolution.seq) == (2, 3)
+    assert invoice.resolution_context.quote == "receive the invoice?"
+
+
+def test_skipping_an_oversized_turn_never_pairs_a_reply_with_an_older_question():
+    ticket = Ticket()
+    ticket.say(IVAN, PROMISE, MakeCommitment(Party.AGENT, "send invoice", PROMISE))
+    ticket.say(IVAN, "Did you receive the invoice?")
+    ticket.say(IVAN, "Details " * 900 + "Did you receive the refund?")
+    ticket.say(ANNA, "Yes")
+    card = ticket.card
+    check = promise_check(card, card.commitments[0], CheckKind.HANDOFF, ticket.now,
+                          reversed([e for e, _ in ticket.log]))
+    assert [m.seq for m in check.messages] == [4, 2]
+    check = decode_event(encode(check))
+    assert check.context_gaps == ("e4",)
+    proof = ResolveCommitment("e1#0", "Yes", "invoice", Verification(Verdict.YES, "Yes"),
+                              context_quote="invoice", evidence_id="e4")
+    assert apply(card, check, (proof,), CAL).card.commitments[0].state is CommitmentState.OPEN
+
+
+def test_a_late_confirmation_needs_its_own_verified_subject():
+    ticket = Ticket()
+    ticket.say(IVAN, PROMISE, MakeCommitment(Party.AGENT, "send invoice", PROMISE))
+    ticket.say(IVAN, "Invoice sent", ResolveCommitment("e1#0", "Invoice sent", "invoice"))
+    ticket.say(IVAN, "The office is open until noon")
+    claimed, previous = ticket.card, ticket.log[-1][0]
+    assert 'unconfirmed claim #2: "Invoice sent"' in render_card(claimed, START, CAL).text
+    ticket.say(ANNA, PROOF)
+    event = ticket.log[-1][0]
+    reader, judge = Mock(), Mock()
+    reader.extract_with_context.return_value = Extraction()
+    model = verifying_reader(reader, judge, CAL)
+    for verdict, quote in (("unsure", ""), ("yes", "received"), ("no", "")):
+        judge.complete_json.return_value = Completion(
+            {"verdict": verdict, "evidence_quote": quote}, Usage()
+        )
+        answer = read_event(model, claimed, event, previous)
+        assert not answer.proposals and answer.verifier_usage.calls == 1
+    judge.complete_json.return_value = Completion(
+        {"verdict": "yes", "evidence_quote": PROOF}, Usage()
+    )
+    answer = read_event(model, claimed, event, previous)
+    result = apply(claimed, event, answer.proposals, CAL, previous=previous).card
+    assert result.commitments[0].state is CommitmentState.FULFILLED
+    assert result.commitments[0].resolution.seq == 4
+
+
+def test_late_receipt_cannot_choose_between_a_claim_and_an_open_rival():
+    ticket = Ticket()
+    ticket.say(IVAN, PROMISE, MakeCommitment(Party.AGENT, "send invoice", PROMISE))
+    ticket.say(IVAN, "Invoice sent", ResolveCommitment("e1#0", "Invoice sent", "invoice"))
+    other = "I will send the replacement invoice"
+    ticket.say(IVAN, other, MakeCommitment(Party.AGENT, "send replacement invoice", other))
+    card = ticket.card
+    ticket.say(ANNA, PROOF)
+    reader, judge = Mock(), Mock()
+    reader.extract_with_context.return_value = Extraction()
+    result = read_event(verifying_reader(reader, judge, CAL), card, ticket.log[-1][0])
+    assert not result.proposals
+    judge.complete_json.assert_not_called()
+
+
+def test_an_english_confirmation_must_keep_the_invoice_qualifier():
+    ticket = Ticket()
+    ticket.say(IVAN, PROMISE, MakeCommitment(Party.AGENT, "send invoice", PROMISE))
+    question = "Did you receive the replacement invoice?"
+    ticket.say(IVAN, question)
+    card, previous = ticket.card, ticket.log[-1][0]
+    ticket.say(ANNA, "Yes")
+    event = ticket.log[-1][0]
+    reader, judge = Mock(), Mock()
+    reader.extract_with_context.return_value = Extraction()
+    judge.complete_json.return_value = Completion(
+        {"verdict": "yes", "id": "C1", "target_quote": "invoice",
+         "context_quote": question, "evidence_quote": "Yes"}, Usage()
+    )
+    answer = read_event(verifying_reader(reader, judge, CAL), card, event, previous)
+    outcome = apply(card, event, answer.proposals, CAL, previous=previous)
+    assert outcome.rejections[0].reason is Reason.CONTEXT_NAMES_OTHER
+    assert outcome.card.commitments[0].state is CommitmentState.OPEN
