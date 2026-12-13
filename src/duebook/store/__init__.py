@@ -50,7 +50,7 @@ def promise_check(card: Card, c: Commitment, kind: CheckKind, at: datetime,
     for m in messages:  # newest first
         if m.ticket_id != card.ticket_id or not m.public or m.seq > card.last_seq or m.at > at:
             continue
-        if m.seq <= c.source.seq:
+        if m.seq <= (c.disputes[-1].denial.seq if c.disputes else c.source.seq):
             break
         if m.text.strip():
             history.append(m)

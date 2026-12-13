@@ -731,3 +731,41 @@ def test_a_misaimed_confirmation_is_not_suggested_before_0006_or_without_guards(
         card = apply(t.card, event, [ResolveCommitment(offer, said, "начислим вам бонусы взамен")],
                      CAL, guards=guards).card  # fmt: skip
         assert all(not c.suggestions for c in card.commitments)
+
+
+@pytest.mark.parametrize(("original", "label", "proof", "span"), [
+    ("I will send you the audit log", "send the audit log", "Got the audit log", "the audit log"),
+    ("Пришлю фото чека", "прислать фото чека", "Фото чека получили", "фото чека"),
+    ("Узнаю и напишу вам сумму", "написать вам сумму", "Сумму получил", "вам сумму"),
+])
+def test_verified_action_label_retains_only_the_literal_object(original, label, proof, span):
+    t = Ticket()
+    target = promise(t, original, original, label)
+    close = ResolveCommitment(target, proof, label)
+    judge = StubJudge({"verdict": "yes", "evidence_quote": proof})
+    reader = VerifyingReader(Fixed([close]), Verifier(judge, CAL))
+    event = message(t, proof)
+    (p,) = reader.extract(t.card, event).proposals
+    assert p.target_quote == span and span in original and span in label
+    assert apply(t.card, event, [p], CAL).card.commitment(target).state is CommitmentState.FULFILLED
+
+
+@pytest.mark.parametrize(("original", "verdict", "rival"), [
+    ("I will send you the audit log for A", "yes", False),
+    ("I will send you the audit log", "unsure", False),
+    ("I will send you the audit log", "yes", True),
+])
+def test_repair_requires_intact_qualifiers_verification_and_no_rival(original, verdict, rival):
+    t = Ticket()
+    target = promise(t, original, original, "send the audit log")
+    if rival:
+        other = "I will send the audit log for Boreal"
+        promise(t, other, other, "send the audit log for Boreal")
+    proof = "Received the audit log"
+    close = ResolveCommitment(target, proof, "send the audit log")
+    judge = StubJudge({"verdict": verdict, "evidence_quote": proof})
+    reader = VerifyingReader(Fixed([close]), Verifier(judge, CAL))
+    event = message(t, proof)
+    (p,) = reader.extract(t.card, event).proposals
+    assert p.target_quote == close.target_quote
+    assert apply(t.card, event, [p], CAL).card.commitment(target).unresolved

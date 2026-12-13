@@ -9,12 +9,22 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 from collections import Counter
 from dataclasses import dataclass, field, replace
 from typing import Any
 
 from ..card import Card, Commitment
-from ..closing import NAMING, asks_to_confirm, confirms_reply, overlap, shares_name, vouches
+from ..closing import (
+    NAMING,
+    asks_to_confirm,
+    confirms_reply,
+    denies,
+    overlap,
+    quote_identifies,
+    shares_name,
+    vouches,
+)
 from ..events import Event, MessagePosted, PromiseCheck, other_side
 from ..proposals import (
     CancelCommitment,
@@ -125,6 +135,11 @@ def render_request(
         due = f"{target.due.deadline.due_at.astimezone(cal.tz):%Y-%m-%d %H:%M}"
         if target.due.quote:
             due += f' ("{target.due.quote}")'
+    change = _KIND[type(proposal)]
+    if isinstance(proposal, ResolveCommitment) and proposal.partial:
+        change = "partial progress"
+    if isinstance(proposal, ResolveCommitment) and proposal.disputed:
+        change = f'disputed claim: "{target.resolution.quote if target.resolution else ""}"'
     name = f" ({event.author.name})" if event.author.name else ""
     return "\n".join(
         [
@@ -134,7 +149,7 @@ def render_request(
             f'Said: "{target.source.quote}"',
             f"Due: {due}",
             "",
-            f"PROPOSED CHANGE: {_KIND[type(proposal)]}",
+            f"PROPOSED CHANGE: {change}",
             "",
             "NEW MESSAGE",
             f"From: {event.author.role.value}{name}",
@@ -162,10 +177,23 @@ class Verifier:
         if isinstance(proposal, MakeCommitment) and proposal.restates:
             messages[0]["content"] = REPEAT_VERIFIER_PROMPT
         if isinstance(proposal, ResolveCommitment) and proposal.partial:
-            messages[0]["content"] += (" Here done means it reports concrete progress on this "
-                                       "promise, even if part remains. Judge the progress only.")
+            messages[0]["content"] = (
+                "Does the NEW MESSAGE report a concrete step already taken toward this exact "
+                "commitment with work remaining? Preparing a document without sending it counts "
+                "for a promise to send it. Only then return yes with the exact words showing "
+                "progress in evidence_quote. Plans and generic status updates do not count."
+            )
+        if isinstance(proposal, ResolveCommitment) and proposal.disputed:
+            messages[0]["content"] = (
+                "Is the recipient disputing the outcome of this claim? Non-receipt of the "
+                "specific item reported sent counts as a dispute even if it really was sent. "
+                "Do not decide who is right. Return yes for explicit non-receipt or denial "
+                "of this outcome, and copy the negation and object verbatim into evidence_quote. "
+                "For questions, other objects or unclear references answer no or unsure."
+            )
         schema = VERIFY_SCHEMA
-        if (isinstance(proposal, ResolveCommitment) and not proposal.partial and event.public
+        if (isinstance(proposal, ResolveCommitment) and not proposal.partial
+                and not proposal.disputed and event.public
                 and event.author.side is target.owner.side):
             schema = DELIVERY_SCHEMA
             messages[0]["content"] += (
@@ -268,7 +296,7 @@ class VerifyingReader:
             reply = _possible_reply(card, event, previous) if previous else ()
             if reply:
                 pending = (*pending, *reply)
-            elif followup := _claim_confirmation(card, event):
+            elif followup := _claim_reply(card, event):
                 pending = (*pending, followup)
         spent, proposals = Usage(), []
         providers: Counter[str] = Counter()
@@ -285,8 +313,10 @@ class VerifyingReader:
                 else:
                     verdict, cost, provider = self.verifier.verify(target, p, event)
                     p = replace(p, verification=verdict)
-                    if isinstance(p, ResolveCommitment) and verdict.delivery_quote:
-                        p = replace(p, delivered=verdict.verdict is Verdict.YES)
+                    if isinstance(p, ResolveCommitment):
+                        p = _literal_target(p, target, card, event)
+                        if verdict.delivery_quote:
+                            p = replace(p, delivered=verdict.verdict is Verdict.YES)
                 spent += cost
                 providers[provider or "unknown"] += 1
                 if verdict.error:
@@ -296,7 +326,7 @@ class VerifyingReader:
                 if corroborating:
                     quote = verdict.evidence_quote
                     if not (vouches(verdict, event.text) and quote in event.text
-                            and confirms_reply(quote)
+                            and (denies(quote) if p.disputed else confirms_reply(quote))
                             and shares_name(quote, (target.source.quote,))):
                         continue
                     p = replace(p, quote=quote)
@@ -347,6 +377,7 @@ class VerifyingReader:
         data, _, cost = self._reconcile(
             event.kind.value, CHECK_PROMPT, CHECK_SCHEMA,
             {"promise": _description(target),
+             "claim": target.resolution.quote if target.resolution else None,
              "other_open_actions": [c.action for c in card.commitments if c.unresolved
                                     and c.id != target.id and c.owner.side is target.owner.side],
              "missing_preceding_turn": event.context_gaps,
@@ -354,12 +385,13 @@ class VerifyingReader:
         )
         result, quote, target_quote = (data.get(k) for k in ("result", "quote", "target_quote"))
         proof = next((m for m in event.messages if m.id == data.get("id")), None)
-        if result not in ("kept", "partial") or not all(isinstance(v, str) for v in (
+        if result not in ("kept", "partial", "disputed") or not all(isinstance(v, str) for v in (
             quote, target_quote,
         )):
             return Extraction(usage=cost)
         proposal = ResolveCommitment(target.id, quote, target_quote,
-                                     evidence_id=data.get("id") or "", partial=result == "partial")
+                                     evidence_id=data.get("id") or "", partial=result == "partial",
+                                     disputed=result == "disputed")
         if proof is None or not quote.strip() or quote not in proof.text:
             return Extraction((proposal,), usage=cost)
         previous = None if proposal.partial else event.previous_turn(proof)
@@ -417,17 +449,20 @@ A substantive answer can deliver a promised report. A report that work was perfo
 elsewhere is evidence of a claim only: cite the debtor's words for verification.
 Do not infer completion of a related task or another deployment from it.
 Do not borrow context for ids in missing_preceding_turn. Messages may be omitted.
-Find a message showing that this exact promised action was completed. A delivered link, filename,
+Check for concrete partial work even when completion is explicitly denied.
+For example, "I prepared the invoice but have not sent it yet" is partial for sending it.
+Find evidence of completion or progress on the exact action. A delivered link, filename,
 or artifact can itself show completion when it is clearly the promised one. A plan, repeated
 promise, status enquiry, thanks, or a similar deliverable for a different order or environment
 is insufficient. Do not guess based on time or if more than one obligation fits the evidence.
-For kept or partial, give the evidence message id, its exact quote, and a target_quote copied
+If a claim is listed and the other side later explicitly denies receipt or completion,
+return disputed with the denial as evidence, unless subsequently resolved.
+For kept, disputed or partial, give the message id, its exact quote, and a target_quote copied
 verbatim from the promise's original wording. Partial means concrete progress with work remaining.
 Prefer a matching counterparty confirmation. Never ignore a later contradiction. For a short
 confirmation that answers the other side's immediately preceding question, also quote that
 question as context_quote. For example, "Did you receive the X?" then "Yes" is kept:
-cite the reply id and "Yes", with the question as context. Preparing X without
-sending it is partial for a promise to send X. Unrelated later status pings do not
+cite the reply id and "Yes", with the question as context. Unrelated later status pings do not
 undo a confirmation. Otherwise leave context_quote empty. If there is no evidence,
 return open with all other fields empty. Only use the supplied messages.
 """
@@ -442,7 +477,7 @@ def _reconciliation_schema(results, *fields):
 
 IDENTITY_SCHEMA = _reconciliation_schema(["repeat", "reschedule", "new"], "id", "target_quote")
 CHECK_SCHEMA = _reconciliation_schema(
-    ["kept", "partial", "open"], "id", "quote", "target_quote", "context_quote"
+    ["kept", "partial", "disputed", "open"], "id", "quote", "target_quote", "context_quote"
 )
 
 
@@ -451,19 +486,52 @@ def _description(c: Commitment) -> list[str]:
             c.due.deadline.due_at.isoformat() if c.due else ""]
 
 
+# Keep the literal object when the reader copied an infinitive from the action
+# label or omitted the addressee. Never infer the object from the selected id.
+_DELIVERY_VERBS = {
+    "send": r"send(?: you)?",
+    "прислать": r"пришл(?:ю|ём|ем)",
+    "отправить": r"отправ(?:лю|им)",
+    "написать": r"напиш(?:у|ем)",
+    "сообщить": r"сообщ(?:у|им)",
+}
+
+
+def _literal_target(p: ResolveCommitment, target: Commitment, card: Card,
+                    event: MessagePosted) -> ResolveCommitment:
+    source = target.source.quote
+    if (p.disputed or p.partial or p.context_quote or not event.public
+            or quote_identifies(p.target_quote, source) or not vouches(p.verification, event.text)
+            or denies(p.verification.evidence_quote)):
+        return p
+    verb, _, span = p.target_quote.strip().partition(" ")
+    pattern = _DELIVERY_VERBS.get(verb.casefold())
+    if not pattern or not shares_name(p.verification.evidence_quote, (span,)):
+        return p
+    if any(c.unresolved and c.id != target.id and c.owner.side is target.owner.side
+           and shares_name(span, (c.source.quote, c.action)) for c in card.commitments):
+        return p
+    # Match the entire tail, allowing only the recorded deadline to be left out.
+    due = re.escape(target.due.quote) if target.due and target.due.quote else ""
+    tail = rf"(?:\s+{due})?" if due else ""
+    match = re.search(rf"\b{pattern}\s+({re.escape(span)}){tail}[.!?]*$", source, re.I)
+    return replace(p, target_quote=match[1]) if match else p
+
+
 def _leans_on(previous: MessagePosted | None, p: Proposal, target: Commitment) -> bool:
     """Does a close rely on the preceding turn to name its target? Then every candidate
     of the owing side is compared, not just the one proposed."""
-    if previous is None or not isinstance(p, ResolveCommitment):
+    if previous is None or not isinstance(p, ResolveCommitment) or p.disputed or p.partial:
         return False
     named = overlap(p.quote, (target.source.quote,)) >= NAMING
     return previous.author.side is target.owner.side and (bool(p.context_quote) or not named)
 
 
-def _claim_confirmation(card: Card, event: MessagePosted) -> ResolveCommitment | None:
-    """A later receipt can corroborate an earlier claim even after unrelated turns."""
+def _claim_reply(card: Card, event: MessagePosted) -> ResolveCommitment | None:
+    """Check a named receipt or denial even if the extractor omitted it."""
     owing = other_side(event)
-    if owing is None or "?" in event.text or not confirms_reply(event.text):
+    disputed = denies(event.text)
+    if owing is None or "?" in event.text or not (disputed or confirms_reply(event.text)):
         return None
     matches = [c for c in card.commitments if c.unresolved and c.owner.side is owing
                and shares_name(event.text, (c.source.quote, c.action))]
@@ -472,13 +540,14 @@ def _claim_confirmation(card: Card, event: MessagePosted) -> ResolveCommitment |
     target = matches[0]
     if not shares_name(event.text, (target.resolution.quote,)):
         return None
-    return ResolveCommitment(target.id, event.text.strip(), target.source.quote)
+    return ResolveCommitment(target.id, event.text.strip(), target.source.quote,
+                             disputed=disputed)
 
 
 def _possible_reply(
     card: Card, event: MessagePosted, previous: MessagePosted,
 ) -> tuple[Proposal, ...]:
-    if not confirms_reply(event.text) or not asks_to_confirm(previous.text):
+    if denies(event.text) or not confirms_reply(event.text) or not asks_to_confirm(previous.text):
         return ()
     candidates = [c for c in card.commitments
                   if c.unresolved and c.owner.side is previous.author.side]

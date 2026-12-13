@@ -1,0 +1,24 @@
+{
+  "short": [
+    ["D1", "aac", ["We will email the renewal certificate tomorrow.", "We emailed the renewal certificate this morning.", "I haven't received the renewal certificate."], "disputed"],
+    ["D2", "aac", ["Завтра отправим акт сверки.", "Отправили акт сверки на почту.", "Акт сверки мне так и не пришёл."], "disputed"],
+    ["D3", "aac", ["We'll ship the replacement charger on Wednesday.", "We shipped the replacement charger.", "I have not received the warranty card."], "claimed"],
+    ["D4", "aac", ["I'll send the payroll extract on Tuesday.", "I sent the payroll extract.", "I received the payroll extract, thanks."], "fulfilled"],
+    ["W1", "a", ["We will collect latency measurements through Thursday and send the final analysis on Monday."], [14, 18]],
+    ["W2", "a", ["Будем наблюдать за сервисом до пятницы, а в понедельник пришлём итоги наблюдения."], [15, 18]],
+    ["W3", "a", ["We will inspect the warehouse on Friday and email your parking pass on Monday."], [15, 11]],
+    ["W4", "a", ["We will monitor message delivery until Wednesday and then publish the findings on Tuesday."], [13, 19]],
+    ["P1", "aa", ["I'll upload the signed agreement tomorrow.", "I've signed the agreement but haven't uploaded it."], "progress"],
+    ["P2", "aa", ["Пришлю вам таблицу расходов завтра.", "Таблицу расходов я заполнил, но пока не отправил."], "progress"],
+    ["P3", "aa", ["I will post the tax statement tomorrow.", "I am still working on it."], "open"],
+    ["P4", "aa", ["I will send you the audit log tomorrow.", "I've sent you the audit log by email."], "claimed"]
+  ],
+  "handoff": [
+    ["H1", "caacbc", ["Our April customs paperwork is missing the origin declaration.", "I'll email the origin declaration by Thursday.", "I've emailed the origin declaration to the address on your booking.", "No origin declaration has arrived in my inbox.", "The booking still lists your usual email address.", "That address is correct for customs documents."], ["disputed 14"], ["disputed 14"]],
+    ["H2", "caacbc", ["В кабинете нет справки об остатке на счёте.", "Завтра загружу справку об остатке в кабинет.", "Справку об остатке подготовил, но в кабинет ещё не загрузил.", "Вижу только ноябрьскую выписку.", "Загрузили справку об остатке в кабинет.", "Теперь вижу справку об остатке, спасибо."], ["progress 12"], ["fulfilled 12"]],
+    ["H3", "caccbc", ["Could you look into intermittent failures on our print queue?", "We'll observe the print queue until Thursday and send our conclusions on Tuesday.", "This only happens with double-sided printing.", "The queue identifier is Raven.", "The Raven queue is on the west print server.", "Correct, the west server."], ["open 14", "open 19"], ["open 14", "open 19"]],
+    ["H4", "caccbc", ["У нас перенос брони, неизвестно, сколько доплачивать.", "Узнаю у менеджера и напишу вам сумму доплаты в среду.", "Бронь на фамилию Орлов.", "Нас осталось трое вместо четверых.", "Сумма доплаты за перенос брони составит 840 рублей.", "Понял, доплата 840 рублей."], ["open 13"], ["fulfilled 13"]],
+    ["H5", "caacbc", ["We need both signed annexes for the grant application.", "I will send the budget annex and the staffing annex tomorrow.", "I've emailed the budget annex to your grants officer.", "The budget annex arrived. We're still missing the staffing annex.", "The staffing annex has been drafted but has not been sent yet.", "Please use the same address for the staffing annex."], ["fulfilled 12", "open 12"], ["fulfilled 12", "progress 12"]],
+    ["H6", "caacbc", ["Не хватает фото маркировки на втором ящике.", "До четверга пришлю фото маркировки второго ящика.", "Фото маркировки второго ящика отправил вам в чат.", "Нет, фото маркировки второго ящика я не получил.", "Повторно отправили фото маркировки второго ящика.", "Теперь фото маркировки второго ящика получил."], ["disputed 14"], ["fulfilled 14"]]
+  ]
+}

@@ -321,3 +321,108 @@ def test_an_english_confirmation_must_keep_the_invoice_qualifier():
     outcome = apply(card, event, answer.proposals, CAL, previous=previous)
     assert outcome.rejections[0].reason is Reason.CONTEXT_NAMES_OTHER
     assert outcome.card.commitments[0].state is CommitmentState.OPEN
+
+
+def claimed_invoice():
+    t = Ticket()
+    t.say(IVAN, PROMISE + " in 2 hours",
+          MakeCommitment(Party.AGENT, "send invoice", PROMISE, due_quote="in 2 hours"))
+    claim = "We sent the invoice"
+    t.say(IVAN, claim, ResolveCommitment("e1#0", claim, "invoice", YES))
+    return t
+
+
+DENIAL = "No, I did not receive the invoice"
+DISPUTE = ResolveCommitment("e1#0", DENIAL, "invoice", Verification(Verdict.YES, DENIAL),
+                            disputed=True)
+
+
+def test_disputed_claim_restores_overdue_alert_and_preserves_both_sources(store):
+    from duebook.lifecycle import NoticeKind, notices
+
+    t = claimed_invoice()
+    t.wait(hours=3).say(ANNA, DENIAL, DISPUTE)
+    c = t.card.commitments[0]
+    assert c.state is CommitmentState.OPEN and c.claimed_at is None and c.resolution is None
+    assert (c.disputes[0].claim.seq, c.disputes[0].denial.seq) == (2, 3)
+    assert [n.kind for n in notices(t.card, t.now)] == [NoticeKind.BREACHED]
+    persist(store, t)
+    assert store.replay(t.card.ticket_id) == t.card
+    t.say(ANNA, PROOF, ResolveCommitment(c.id, PROOF, "invoice", YES))
+    assert t.card.commitments[0].state is CommitmentState.FULFILLED
+
+
+def test_reconciliation_cannot_reuse_a_disputed_report():
+    t = claimed_invoice()
+    t.say(ANNA, DENIAL, DISPUTE)
+    c = t.card.commitments[0]
+    check = promise_check(t.card, c, CheckKind.HANDOFF, t.now, [e for e, _ in reversed(t.log)])
+    assert not check.messages
+    claim, (p,) = t.log[1]
+    stale = replace(check, messages=(claim,))
+    assert apply(t.card, stale, [replace(p, evidence_id=claim.id)]).card == t.card
+
+
+def test_dispute_requires_public_verified_counterparty_denial():
+    t = claimed_invoice()
+    t.say(IVAN, DENIAL, DISPUTE)
+    t.say(ANNA, DENIAL, DISPUTE, public=False)
+    t.say(ANNA, DENIAL, replace(DISPUTE, verification=Verification(Verdict.UNSURE)))
+    t.say(ANNA, PROOF, replace(DISPUTE, quote=PROOF, verification=Verification(Verdict.YES, PROOF)))
+    assert t.card.commitments[0].state is CommitmentState.CLAIMED
+
+
+def test_denial_cannot_choose_between_two_invoices():
+    t = claimed_invoice()
+    second = "I will send the invoice for Beta"
+    t.say(IVAN, second, MakeCommitment(Party.AGENT, "send invoice for Beta", second))
+    result = t.say(ANNA, DENIAL, DISPUTE)
+    assert result.rejections[0].reason is Reason.AMBIGUOUS_TARGET
+
+
+def test_partial_work_is_recorded_once_across_message_and_handoff():
+    from duebook.extract.schema import parse_output
+
+    t = Ticket()
+    t.say(IVAN, PROMISE, MakeCommitment(Party.AGENT, "send invoice", PROMISE))
+    line = "I have prepared the invoice but have not sent it yet"
+    proposals, errors = parse_output(
+        {"progress": [{"id": "C1", "quote": line, "target_quote": "invoice"}]}, {"C1": "e1#0"}
+    )
+    assert not errors
+    p = replace(proposals[0], verification=Verification(Verdict.YES, "prepared the invoice"))
+    t.say(IVAN, line, p)
+    c = t.card.commitments[0]
+    assert c.state is CommitmentState.OPEN and c.progress[0].seq == 2
+    check = promise_check(t.card, c, CheckKind.HANDOFF, t.now, [t.log[-1][0]])
+    assert apply(t.card, check, [replace(p, evidence_id="e2")]).card == t.card
+    assert decode_card(encode(t.card)) == t.card
+
+
+def test_unverified_partial_work_cannot_turn_into_a_claim_or_suggest_completion():
+    t = Ticket()
+    t.say(IVAN, PROMISE, MakeCommitment(Party.AGENT, "send invoice", PROMISE))
+    line = "I prepared the invoice"
+    t.say(IVAN, line, ResolveCommitment("e1#0", line, "invoice", partial=True))
+    c = t.card.commitments[0]
+    assert c.state is CommitmentState.OPEN and not c.progress and not c.suggestions
+
+
+def test_denial_can_cite_the_claim_and_verifier_can_include_the_leading_no():
+    t = claimed_invoice()
+    t.say(ANNA, DENIAL, replace(DISPUTE, quote=DENIAL[4:], target_quote="We sent the invoice"))
+    assert t.card.commitments[0].state is CommitmentState.OPEN
+
+
+def test_reader_checks_an_omitted_named_denial_against_the_claim():
+    t = claimed_invoice()
+    card = t.card
+    line = "I didn't receive the invoice"
+    t.say(ANNA, line)
+    event = t.log[-1][0]
+    reader, judge = Mock(), Mock()
+    reader.extract_with_context.return_value = Extraction()
+    judge.complete_json.return_value = Completion({"verdict": "yes", "evidence_quote": line},
+                                                  Usage())
+    result = read_event(verifying_reader(reader, judge, CAL), card, event)
+    assert apply(card, event, result.proposals).card.commitments[0].state is CommitmentState.OPEN

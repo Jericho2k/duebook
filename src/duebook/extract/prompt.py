@@ -57,17 +57,24 @@ model X") — those are not changes.
 
 commitments — the speaker's side becomes accountable for something \
 happening, whoever does the work.
-- One entry per independently checkable outcome, even with one owner or date.
-"I'll retest the scanner and report the results" promises both a retest and a
-report. "We will monitor and inform you" likewise. A method, purpose or object
-of one action ("connect to deploy", "send a report with results") is not a
-second promise. Keep the actual action ("connect"), including its purpose.
+- First check the dates. Two actions with DIFFERENT explicit deadlines are
+always TWO commitments, even if the first is internal. "Check with dispatch
+today and respond tomorrow" -> check today, respond tomorrow.
+- Otherwise count outcomes owed to the recipient. Group internal information
+gathering with the answer it serves. Looking up a status, asking a colleague,
+checking with a department or forwarding a question AND reporting back is ONE
+promise to give the answer. Quote the whole sequence and keep the answer's
+deadline. "Узнаю у поставщика и сообщу цену" -> one action "сообщить цену".
+Also keep a method or purpose with its action ("connect to deploy").
+- Split independently owed work, even with one owner or date. A retest, repair,
+deployment or period of monitoring is work in its own right. If a separate
+report is promised too, emit BOTH. Separate documents are separate outcomes.
+"I'll retest the scanner and report the results tomorrow" -> two commitments,
+BOTH due tomorrow. Copy a single trailing shared deadline to BOTH items.
 - "quote": copy the distinct clause for each outcome ("retest the scanner",
 "report the results"). Name the shared object but keep the actions distinct:
 "retest scanner" and "report scanner results". Do not put one action's verb in
-the other action. Copy a shared deadline to each item it governs.
-Keep one quote for one outcome even when it takes several steps
-("Уточню на складе и напишу вам до пятницы").
+the other action.
 - "action": what will happen AND what it affects — the order, item, \
 workspace, refund or document by name ("вернуть деньги за чехол", \
 "восстановить доступ к пространству Альфа"), never just "вернуть деньги". \
@@ -86,6 +93,11 @@ are working on it"); a prediction about what someone outside the speaker's \
 side will do ("банк обычно зачисляет деньги за 3 дня") — at most a fact; a \
 conditional offer — report it under conditionals.
 - "due_quote": the deadline phrase copied from the message, or null.
+- "after_due_quote": only if this action depends on an earlier one in THIS
+message and its deadline is a bare weekday. Copy the prerequisite's deadline
+phrase exactly. For "monitor until Friday and send a summary on Monday",
+the summary has due_quote "on Monday" and after_due_quote "until Friday".
+Independent actions, shared dates and explicit calendar dates use null.
 - "due": the deadline in structured form. NEVER compute a calendar date \
 yourself; describe what was said:
     "in 2 hours", "within 3 business days" -> kind "offset", amount, unit
@@ -122,10 +134,18 @@ investigation result, the requested test results, or the link to join a
 promised session. Propose resolved for that item. Check each sibling action
 separately. A test result does not confirm deployment to another environment.
 Use earlier claims or progress to identify the subject, never as new proof.
+progress — the owing party reports a concrete step already taken toward a listed
+commitment with work still outstanding. "Prepared the invoice but haven't sent it"
+is progress on sending it. Quote the step AND remaining work together. A plan or
+"still working on it" is insufficient. Never mark partial work resolved.
+disputed — the other side explicitly denies an unconfirmed claim of completion.
+"I did not receive the invoice" after "invoice sent" disputes that claim.
+Include the negation and subject. Silence, questions and generic thanks never
+dispute a claim. Never also mark the same item resolved.
 cancelled — the message says a listed commitment is no longer needed.
-For both: "id" is the commitment; "target_quote" is copied character for \
-character from THAT commitment's "said" text in the record (not from the new \
-message) and shows which one it is; "quote" is the words of the new message \
+For all these changes: "id" is the commitment; "target_quote" is copied character for \
+character from THAT commitment's "said" text. Never copy the action label.
+Keep pronouns, verb forms and qualifiers intact. "quote" is the words of the new message \
 that name what was done or called off. Report every such statement: the \
 record checks each close against the commitment's own words before it \
 accepts it, so do not hold one back.
@@ -228,6 +248,9 @@ def render_card(
         said = f' | said: "{c.source.quote}"'
         if c.progress:
             said += f' | progress #{c.progress[-1].seq}: "{c.progress[-1].quote}"'
+        if c.disputes:
+            denial = c.disputes[-1].denial
+            said += f' | disputed #{denial.seq}: "{denial.quote}"'
         if c.resolution:
             said += f' | unconfirmed claim #{c.resolution.seq}: "{c.resolution.quote}"'
         lines.append(

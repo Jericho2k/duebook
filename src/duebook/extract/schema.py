@@ -84,6 +84,7 @@ OUTPUT_SCHEMA: dict[str, Any] = _obj(
                 "action": _STR,
                 "quote": _STR,
                 "due_quote": _OPT_STR,
+                "after_due_quote": _OPT_STR,
                 "due": _DUE,
                 "supersedes": _OPT_STR,
                 "target_quote": _OPT_STR,
@@ -99,6 +100,8 @@ OUTPUT_SCHEMA: dict[str, Any] = _obj(
                 "due": _DUE,
             }
         ),
+        "progress": _list({"id": _STR, "target_quote": _STR, "quote": _STR}),
+        "disputed": _list({"id": _STR, "target_quote": _STR, "quote": _STR}),
         "resolved": _list({"id": _STR, "target_quote": _STR, "quote": _STR,
                            "context_quote": _OPT_STR}),  # fmt: skip
         "cancelled": _list({"id": _STR, "target_quote": _STR, "quote": _STR}),
@@ -150,6 +153,12 @@ def parse_output(
             ref(i["id"]), StepOutcome(i["outcome"]), _text(i["quote"])
         ),
         "answers": lambda i: AnswerQuestion(ref(i["id"]), _text(i["quote"])),
+        "progress": lambda i: ResolveCommitment(
+            ref(i["id"]), _text(i["quote"]), _text(i["target_quote"]), partial=True,
+        ),
+        "disputed": lambda i: ResolveCommitment(
+            ref(i["id"]), _text(i["quote"]), _text(i["target_quote"]), disputed=True,
+        ),
         "resolved": lambda i: ResolveCommitment(
             ref(i["id"]), _text(i["quote"]), _text(i.get("target_quote") or ""),
             context_quote=_text(i.get("context_quote") or ""),
@@ -163,6 +172,7 @@ def parse_output(
             quote=_text(i["quote"]),
             due=parse_due_expr(i.get("due")),
             due_quote=_text(i.get("due_quote") or ""),
+            after_due_quote=_text(i.get("after_due_quote") or ""),
             supersedes=ref(i["supersedes"]) if i.get("supersedes") else None,
             target_quote=_text(i.get("target_quote") or ""),
         ),

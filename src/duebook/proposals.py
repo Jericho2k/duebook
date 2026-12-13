@@ -82,11 +82,12 @@ class MakeCommitment:
     verification: Verification | None = None
     restates: str | None = field(default=None, metadata={"omit_default": True})
     reconciliation: Verification | None = field(default=None, metadata={"omit_default": True})
+    after_due_quote: str = field(default="", metadata={"omit_default": True})
 
 
 @dataclass(frozen=True, slots=True)
 class ResolveCommitment:
-    """Someone says the action was done."""
+    """Evidence about completion of a promise."""
 
     commitment_id: str
     quote: str
@@ -99,6 +100,7 @@ class ResolveCommitment:
     evidence_id: str = field(default="", metadata={"omit_default": True})
     partial: bool = field(default=False, metadata={"omit_default": True})
     delivered: bool = field(default=False, metadata={"omit_default": True})
+    disputed: bool = field(default=False, metadata={"omit_default": True})
 
 
 @dataclass(frozen=True, slots=True)

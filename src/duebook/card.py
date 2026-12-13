@@ -142,6 +142,12 @@ class Due:
 
 
 @dataclass(frozen=True, slots=True)
+class Dispute:
+    claim: Source
+    denial: Source
+
+
+@dataclass(frozen=True, slots=True)
 class Commitment:
     id: str
     owner: Party
@@ -169,6 +175,7 @@ class Commitment:
     #: The claim was recorded under rule version 6, so ``lifecycle`` asks a person to
     #: check it if the other side has not confirmed it by the deadline (decision 0006).
     claim_checked: bool = False
+    disputes: tuple[Dispute, ...] = field(default=(), metadata={"omit_default": True})
     progress: tuple[Source, ...] = field(default=(), metadata={"omit_default": True})
     repeats: tuple[Source, ...] = field(default=(), metadata={"omit_default": True})
 

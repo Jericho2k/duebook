@@ -139,7 +139,8 @@ class WorkCalendar:
         raise ValueError("calendar has no working days")
 
 
-def resolve(expr: DueExpr, said_at: datetime, cal: WorkCalendar) -> Deadline:
+def resolve(expr: DueExpr, said_at: datetime, cal: WorkCalendar, *,
+            after: datetime | None = None) -> Deadline:
     """Turn what was said into an instant. Raises ValueError on an impossible date."""
     if said_at.tzinfo is None:
         raise ValueError("said_at must be timezone-aware")
@@ -178,10 +179,12 @@ def resolve(expr: DueExpr, said_at: datetime, cal: WorkCalendar) -> Deadline:
                 start = cal.week_start(today)
                 offset = (weekday - start.weekday()) % 7
                 return on(start + timedelta(days=7 * week + offset), at)
-            ahead = (weekday - today.weekday()) % 7
-            if ahead == 0 and on(today, at).due_at <= said_at:
-                ahead = 7
-            return on(today + timedelta(days=ahead), at)
+            start = max(said_at, after) if after is not None else said_at
+            day = start.astimezone(cal.tz).date()
+            day += timedelta(days=(weekday - day.weekday()) % 7)
+            if on(day, at).due_at <= start:
+                day += timedelta(days=7)
+            return on(day, at)
 
         case DateRef(day=day, month=month, year=year, at=at):
             if year is not None:
