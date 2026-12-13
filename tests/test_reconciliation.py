@@ -423,7 +423,8 @@ def test_a_continuing_block_disputes_only_a_verified_unlock_under_new_rules(stor
     before = t.card
     assert before.commitments[0].state is CommitmentState.CLAIMED
     line = "Перезашла, профиль остался заблокирован."
-    event = replace(t.log[-1][0], id="e7", seq=before.last_seq + 1, text=line)
+    seq = before.last_seq + 1
+    event = replace(t.log[-1][0], id=f"e{seq}", seq=seq, text=line)
     reader, judge = Mock(), Mock()
     reader.extract_with_context.return_value = Extraction()
     quote = "профиль остался заблокирован"

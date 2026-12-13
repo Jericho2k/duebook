@@ -318,6 +318,9 @@ def _read_items(line, *items):
     ("Tomorrow we'll bring one green folder plus one blue folder.",
      "привезти одну зелёную папку и одну синюю папку",
      ("bring one green folder", "one blue folder")),
+    ("Завтра склад отправит одну упаковку мела плюс одну упаковку глины.",
+     "отправить одну упаковку мела плюс одну упаковку глины",
+     ("отправит одну упаковку мела", "одну упаковку глины")),
 ])
 def test_distinct_items_share_a_deadline_but_keep_their_literal_sources(line, action, objects):
     items = _read_items(line, (action, line))

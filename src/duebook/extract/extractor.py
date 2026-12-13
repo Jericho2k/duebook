@@ -153,8 +153,9 @@ _DELIVERY_PAIR = re.compile(
     r"(?P<tail>.*)", re.I,
 )
 _RU_DELIVERY_PAIR = re.compile(
-    r"\b(?P<verb>загруз|отправ|достав)(?:им|лю|ю) (?P<item>[а-яё-]+) (?P<left>[а-яё-]+)"
-    r" и (?P<second>(?P=item) (?P<right>[а-яё-]+))(?P<tail>.*)", re.I,
+    r"\b(?P<verb>загруз|отправ|достав)(?:им|лю|ю|ит) "
+    r"(?P<item>(?:(?:один|одну|одно) )?[а-яё-]+) (?P<left>[а-яё-]+)"
+    r"(?P<join> и | плюс )(?P<second>(?P=item) (?P<right>[а-яё-]+))(?P<tail>.*)", re.I,
 )
 
 
@@ -175,8 +176,8 @@ def _deliverables(proposals: list[Proposal], text: str) -> list[Proposal]:
     if tail and tail != p.due_quote:
         return proposals
     russian = pair.re is _RU_DELIVERY_PAIR
-    separator = " и " if russian else pair["join"]
-    first = text[pair.start():pair.start("second")][:-len(separator)]
+    separator = pair["join"]
+    first = text[pair.start():pair.start("join")]
     second = pair["second"]
     verb = pair["verb"] + ("ить" if russian else "")
     action = f"{verb} {second}"

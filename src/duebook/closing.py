@@ -328,20 +328,33 @@ def nothing_received(text: str, target: Iterable[str] | None = None) -> bool:
     )
 
 
+_BLOCKED = re.compile(
+    r"(?:^|[,.!] )(?:(?:my |the )?([a-z-]+) is still (?:blocked|inaccessible|locked)"
+    r"|(?:раздел )?([а-я]+) (?:остал(?:ся|ась|ось|ись)|по-прежнему|все еще|все так же) "
+    r"(?:заблокирован|закрыт)[аоы]?)[.!]?$"
+)
+
+
 def still_blocked(text: str, target: Iterable[str] | None = None) -> bool:
-    """A continuing block contradicts an unlock, not every promise about the account."""
+    """A continuing block contradicts restored access to the named resource."""
     statement = _ws(text)
-    if re.search(r"\?|\b(?:если|но|вчера|раньше|тогда|пока|был[аио]?|не|друг\w*)\b", statement):
+    if re.search(r"\?|\b(?:если|но|вчера|раньше|тогда|пока|был[аио]?|не|друг\w*|"
+                 r"if|but|previously|yesterday|not|unless|other)\b", statement):
         return False
-    result = re.search(
-        r"(?:^|[,.!] )([а-я]+) (?:остал(?:ся|ась|ось|ись)|по-прежнему|все еще) "
-        r"заблокирован[аоы]?[.!]?$",
-        statement,
-    )
+    result = _BLOCKED.search(statement)
     if not result or target is None:
         return bool(result)
     wording = _ws(" ".join(target))
-    return bool(re.search(r"\bразблокир", wording)) and result[1] in words(wording)
+    if not re.search(r"\b(?:разблокир|сн[ия]\w* запрет|unlock\b|restore\b[^.]*\baccess\b)",
+                     wording):
+        return False
+    subject = result[1] or result[2]
+    names = words(wording)
+    if subject in names:
+        return True
+    return any(subject.endswith(end) and len(subject) >= 5
+               and subject.removesuffix(end) + form in names
+               for end, form in (("а", "у"), ("ий", "ии"), ("ий", "ия")))
 
 
 _REPORTED = re.compile(

@@ -26,7 +26,7 @@ from duebook import (
 )
 from duebook.brief import compose
 from duebook.card import Closure
-from duebook.closing import confirms, overlap, quote_identifies, vouches
+from duebook.closing import confirms, overlap, quote_identifies, still_blocked, vouches
 from duebook.extract import Completion, ModelError, Usage, Verifier, VerifyingReader
 from duebook.extract.extractor import Extraction
 from duebook.proposals import (
@@ -64,6 +64,19 @@ def two_refunds(t: Ticket) -> tuple[str, str]:
 
 
 # ------------------------------------------ two similar promises open ----
+
+
+@pytest.mark.parametrize(("statement", "action", "matches"), [
+    ("My vault is still inaccessible.", "restore vault access", True),
+    ("My vault is still inaccessible.", "restore album access", False),
+    ("My vault is still inaccessible.", "copy the vault", False),
+    ("Yesterday, my vault is still inaccessible.", "restore vault access", False),
+    ("Папка всё ещё заблокирована.", "разблокировать папку", True),
+    ("Папка всё ещё заблокирована.", "разблокировать папки", False),
+    ("Раздел объявлений всё так же закрыт.", "снять запрет на объявления", True),
+])
+def test_access_denials_require_the_named_resource_and_action(statement, action, matches):
+    assert still_blocked(statement, (action,)) is matches
 
 
 def test_money_arrived_with_two_refunds_open_closes_neither():
