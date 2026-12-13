@@ -160,6 +160,7 @@ def compare(case, label, snapshot):
             continue
         expected = PromiseStatus.OPEN if state == "open_observed" else PromiseStatus(state)
         counts["status_judged"] += 1
+        counts[f"{expected} → {p.status}"] += 1
         if p.status == expected:
             counts["status_right"] += 1
             if p.status != PromiseStatus.OPEN and p.closed_seq not in source:

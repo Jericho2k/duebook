@@ -189,6 +189,27 @@ def test_a_held_ticket_catches_up_completely_once_the_event_can_be_read(store, c
     assert conn.execute("select count(*) as n from holds").fetchone()["n"] == 0
 
 
+def test_processor_recovers_the_ordered_backlog_after_a_multiday_outage(store, conn):
+    ticket = story()
+    reader = Scripted(ticket, fail_at=3, failures=60)
+    p = pipeline(store, reader)
+    for event, _ in ticket.log:
+        store.ingest(event, START)
+    for attempt in range(60):
+        (result,) = p.process()
+        assert result.held.attempts == attempt + 1
+        assert result.held.retry_at - p.clock.now == timedelta(minutes=min(2**attempt, 60))
+        assert store.backlog("T-1") == 5
+        p.clock.now = result.held.retry_at
+
+    (recovered,) = p.process()
+    assert recovered.applied == (3, 4, 5, 6, 7)
+    assert store.held("T-1") is None and store.backlog("T-1") == 0
+    assert applied(conn) == list(range(1, 8))
+    assert store.card("T-1") == store.replay("T-1") == ticket.card
+    assert p.process() == []
+
+
 def test_repeated_failures_back_off_and_their_cost_stays_on_the_event(store, conn):
     ticket = story()
     p = pipeline(store, Scripted(ticket, fail_at=1, failures=3))

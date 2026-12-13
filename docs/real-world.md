@@ -61,7 +61,34 @@ CC BY 4.0 with additional masking. Inference used OpenRouter with ZDR and data c
 V1 scores the final cards by source anchor and owing side. Both judged deadlines were correctly absent. The deadline problems above sit outside that denominator.
 Notices are derived from saved cards at observed event times and intervening scheduled wakeups.
 
-## Cost and latency
+## Recheck on merged main (fc4b3ff)
+
+The same frozen draft labels and 220 comments give the following results on
+the saved merged run. Neither ticket failed and no comment was unread.
+
+| Ticket | Matched / extra / missed | Precision / recall / F1 | Deadline right / judged | Status right / judged |
+| --- | ---: | ---: | ---: | ---: |
+| M1 | 6 / 1 / 4 | 0.857 / 0.600 / 0.706 | 1 / 1 | 0 / 4 |
+| M2 | 9 / 2 / 4 | 0.818 / 0.692 / 0.750 | 0 / 0 | 1 / 6 |
+| Total | 15 / 3 / 8 | 0.833 / 0.652 / 0.732 | 1 / 1 | 1 / 10 |
+
+All nine state errors were open promises. Five were labeled fulfilled and
+four claimed. The remaining judged claim matched by state. Multiple actions
+made four matched anchors ambiguous for state scoring. Three of the eight
+misses shared a message with another matched promise (1097773.0, 1082536.0,
+1099526.0). Review these compound actions with a human before tuning.
+
+The trace contains 13 deadline checks, five with no messages and two with
+proposed resolutions. Both proposals targeted the same deployment (1096529.0)
+and were refused as ambiguous. The connection (1098629.0) had two empty
+checks. For these cases examine evidence availability and target selection
+before adjusting the verifier. These counts do not establish population rates.
+
+To regenerate this table use the report command below with
+`$p/merged-fc4b3ff/run.json` and a fresh output file. The merged record has
+no wall-clock duration.
+
+## Cost and latency for the original run
 
 One run completed in 408.7 s with 233 calls (220 extraction, 13 verification) and zero unread comments. Ledger spend was $0.0273770336. OpenRouter key usage increased by $0.027376928.
 The run had retries off. It needed none (zero unread comments and zero failures), so the results are unaffected.

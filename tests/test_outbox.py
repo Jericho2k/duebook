@@ -152,14 +152,19 @@ def test_an_alert_queued_before_a_handoff_goes_to_whoever_holds_the_ticket_now(s
 
 def test_a_channel_failure_is_retried_with_a_growing_delay_until_it_succeeds(store, conn):
     persist(store, promise("T-1"), now=LATE)
-    channel = Recording(fail=2)
-    worker = Worker(store, channel, "w1", retry_base=timedelta(seconds=30))
+    channel = Recording(fail=60)
+    worker = Worker(store, channel, "w1")
     assert worker.run_once(LATE).failed == 1
     assert worker.run_once(LATE + timedelta(seconds=29)).claimed == 0
     assert worker.run_once(LATE + timedelta(seconds=30)).failed == 1
     assert worker.run_once(LATE + timedelta(seconds=89)).claimed == 0  # second delay is 60 s
-    assert worker.run_once(LATE + timedelta(seconds=90)).sent == 1
-    assert len(channel.sent) == 1 and rows(conn)[0]["attempts"] == 3
+    now = LATE + timedelta(seconds=90)
+    for attempt in range(2, 60):
+        assert worker.run_once(now).failed == 1
+        now += timedelta(seconds=min(30 * 2**attempt, 3600))
+        assert rows(conn)[0]["available_at"] == now
+    assert worker.run_once(now).sent == 1
+    assert channel.sent == [rows(conn)[0]["key"]] and store.outbox.pending() == 0
 
 
 # ------------------------------------------------------------ scheduler ----

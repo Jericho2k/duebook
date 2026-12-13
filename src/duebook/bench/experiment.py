@@ -641,7 +641,11 @@ def false_notice_audit(ticket: SimTicket, run: MethodRun, cal: WorkCalendar) -> 
                     if notice.kind is NoticeKind.DUE_SOON and gold_soon:
                         continue
                     cause = "E"
-                false.append({"key": notice.key, "kind": notice.kind, "at": at, "cause": cause,
+                required_review = bool(label and label.report_only and evidence is not None
+                                       and notice.kind is NoticeKind.CLAIM_UNCONFIRMED
+                                       and label.due_at and at >= label.due_at)
+                false.append({"required_review": required_review, "key": notice.key,
+                              "kind": notice.kind, "at": at, "cause": cause,
                               "promise": c.source.event_id, "evidence": f"e{evidence}" if evidence
                               else None})  # fmt: skip
             at = next_wakeup(card, at, policy)
@@ -694,6 +698,9 @@ METRICS: dict[str, tuple[str, Callable[[Score, int], float]]] = {
     "commitment_f1": ("end", lambda s, n: s.commitments.f1),
     "deadline_accuracy": ("end", lambda s, n: s.deadline_accuracy),
     "status_accuracy": ("end", lambda s, n: s.status_accuracy),
+    "exact_state_accuracy": ("end", lambda s, n: s.exact_state_accuracy),
+    "destructive_false_closes_per_ticket": ("end", lambda s, n: s.destructive_false_closes / n),
+    "claims_while_owed_per_ticket": ("end", lambda s, n: s.claims_while_owed / n),
     "breach_alert_precision": ("end", lambda s, n: s.alerts.precision),
     "breach_alert_recall": ("end", lambda s, n: s.alerts.recall),
     "false_alerts_per_ticket": ("end", lambda s, n: s.alerts.fp / n),
@@ -766,6 +773,12 @@ def summarise(
 
     def values(method: str, order: list[str]) -> dict[str, list[float]]:
         per = [scores[method, tid] for tid in order]
+        commitments, correct = [], []
+        for tid, score in zip(order, per, strict=True):
+            run = runs_of[method, tid]
+            answered = score.complete and not run.failure and not run.detail.get("unread")
+            commitments.append(answered and score.all.commitments_correct)
+            correct.append(answered and score.correct)
         cost = {k: [f(runs_of[method, tid], by_id[tid]) for tid in order] for k, f in COSTS.items()}
 
         def at(indices) -> dict[str, float]:
@@ -776,6 +789,8 @@ def summarise(
             }
             sums["all"] = sums["end"] + sums["handoffs"]
             out = {k: f(sums[w], len(picked)) for k, (w, f) in METRICS.items()}
+            out["correct_commitment_tickets"] = sum(commitments[i] for i in indices) / len(picked)
+            out["correct_tickets"] = sum(correct[i] for i in indices) / len(picked)
             out |= {case.value: getattr(sums["end"], case.value).recall
                     for case in CloseCase if case.value in close_cases}  # fmt: skip
             out |= {k: sum(v[i] for i in indices) / len(indices) for k, v in cost.items()}

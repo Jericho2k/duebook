@@ -44,6 +44,10 @@ def test_unknown_fulfillment_is_unjudged_and_quotes_must_be_verbatim():
     counts, metrics, errors = compare(conversation, label, snap)
     assert counts.tp == 1 and metrics == {"excluded_anchors": 0, "fulfillment_unknown": 1}
     assert errors == []
+    label["commitments"][0]["fulfillment"] = {
+        "state": "open_observed", "evidence": label["commitments"][0]["opening"].copy()
+    }
+    assert compare(conversation, label, snap)[1]["open → fulfilled"] == 1
     label["commitments"][0]["opening"][0]["quote"] = "invented quote"
     with pytest.raises(ValueError, match="invalid evidence"):
         validate(conversation, label)
@@ -141,6 +145,9 @@ def test_live_preflight_precedes_any_request_and_reuses_the_meters_and_report(
     assert record["spend_usd"] == pytest.approx(0.003)
     rendered = real.report(bundle, reviewed(bundle, labels, "source-sha"), record)
     assert "| M1 | 0 / 0 / 0 |" in rendered
+    del record["wall_seconds"]
+    assert "wall time unavailable" in real.report(bundle, reviewed(bundle, labels, "source-sha"),
+                                                   record)
     assert "Draft V1 scores (machine-drafted, not human-reviewed, n=1)" in rendered
 
 

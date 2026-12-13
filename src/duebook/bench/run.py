@@ -90,6 +90,10 @@ class Report:
             f"  deadline accuracy: {s.deadline_accuracy:.3f} "
             f"({s.deadlines_right}/{s.deadlines_judged})",
             f"  status accuracy: {s.status_accuracy:.3f} ({s.statuses_right}/{s.statuses_judged})",
+            f"  exact lifecycle state: {s.exact_state_accuracy:.3f} "
+            f"({s.exact_right}/{s.statuses_judged})",
+            f"  destructive false closes: {s.destructive_false_closes}, "
+            f"claims while owed: {s.claims_while_owed}",
             f"  breach alerts: precision {s.alerts.precision:.3f}  "
             f"recall {s.alerts.recall:.3f}  (tp {s.alerts.tp}, fp {s.alerts.fp}, "
             f"fn {s.alerts.fn})",

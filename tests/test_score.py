@@ -121,7 +121,22 @@ def test_a_claim_counts_as_done_for_status():
         replace(p, status=PromiseStatus.CLAIMED) if p.status is PromiseStatus.FULFILLED else p
         for p in snap.promises
     )
-    assert score_snapshot(t, replace(snap, promises=claimed)).status_accuracy == 1.0
+    s = score_snapshot(t, replace(snap, promises=claimed))
+    assert s.status_accuracy == 1.0 and s.exact_state_accuracy < 1.0
+    assert s.state_pairs["fulfilled->claimed"] > 0
+
+
+def test_a_report_of_external_work_requires_review_even_if_the_work_happened():
+    ticket = SPLITS["test6-implicit"].tickets()[0]
+    gold = next(g for g in ticket.gold.commitments if g.report_only)
+    end = end_of(ticket)
+    s = score_snapshot(ticket, end)
+    assert s.state_pairs["claimed->claimed"] == 1
+    assert s.required_reviews.tp == 1 and s.claim_checks.fp >= 1
+    closed = tuple(replace(p, status=PromiseStatus.FULFILLED) if p.seq == gold.seq else p
+                   for p in end.promises)
+    unsafe = score_snapshot(ticket, replace(end, promises=closed))
+    assert unsafe.destructive_false_closes == 1 and unsafe.required_reviews.fn == 1
 
 
 def test_a_deadline_the_method_does_not_trust_raises_no_alert():
@@ -153,6 +168,7 @@ def test_closing_a_promise_that_is_still_owed_is_a_false_close_and_silences_its_
     s = score_snapshot(t, replace(snap, promises=tuple(
         closed if p is broken else p for p in snap.promises)))  # fmt: skip
     assert s.closes_false == 1 and s.alerts.fn == 1 and s.close_precision < 1.0
+    assert s.destructive_false_closes == 1 and s.claims_while_owed == 0
 
 
 def test_a_close_on_the_wrong_message_is_a_wrong_target_close_and_none_is_missed_close():
@@ -393,7 +409,9 @@ def test_a_claim_check_is_right_on_a_promise_still_owed_and_noise_on_one_settled
             else p for p in end.promises))  # fmt: skip
 
     checked = claimed({broken, kept}, lambda p: p.due_at or t.end)
-    assert score_snapshot(t, checked).claim_checks == Counts(1, 1, 0)
+    score = score_snapshot(t, checked)
+    assert score.claim_checks == Counts(1, 1, 0)
+    assert score.claims_while_owed == 1 and score.destructive_false_closes == 0
     silent = claimed({broken}, lambda p: None)
     assert score_snapshot(t, silent).claim_checks == Counts(0, 0, 1)
 
