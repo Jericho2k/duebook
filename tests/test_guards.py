@@ -769,3 +769,120 @@ def test_repair_requires_intact_qualifiers_verification_and_no_rival(original, v
     (p,) = reader.extract(t.card, event).proposals
     assert p.target_quote == close.target_quote
     assert apply(t.card, event, [p], CAL).card.commitment(target).unresolved
+
+
+def inspection_and_notes():
+    t = Ticket()
+    t.say(IVAN, "Inspect the lift tomorrow and send the inspection notes on Friday",
+          MakeCommitment(Party.AGENT, "inspect the lift", "Inspect the lift tomorrow",
+                         DayRef(1), "tomorrow"),
+          MakeCommitment(Party.AGENT, "send the inspection notes",
+                         "send the inspection notes on Friday", WeekdayRef(4), "on Friday"))
+    return t
+
+
+def test_literal_compound_subject_breaks_a_stem_tie_only_for_the_named_deliverable():
+    t = inspection_and_notes()
+    line = "The lift inspection notes arrived"
+    msg = message(t, line)
+    proof = ResolveCommitment("e1#1", line, "inspection notes", said("yes", line))
+    old = apply(t.card, msg, [proof], CAL, guards=Guards(rules=9))
+    assert reasons(old) == [Reason.AMBIGUOUS_TARGET]
+    result = t.say(ANNA, line, proof)
+    work, notes = result.card.commitments
+    assert work.unresolved and notes.state is CommitmentState.FULFILLED
+    assert notes.resolution.event_id == msg.id
+    assert [n.commitment_id for n in notices(result.card, t.now + timedelta(days=6))] == [work.id]
+
+
+@pytest.mark.parametrize(("line", "verdict", "proof"), [
+    ("The lift inspection notes arrived", "unsure", ""),
+    ("The lift inspection notes arrived", "yes", "inspection"),
+    ("Still waiting for the lift inspection notes", "yes", "lift inspection notes"),
+    ("The lift inspection notes are requested", "yes", "The lift inspection notes are requested"),
+    ("The lift inspection notes arrived, but not the final set", "yes", "inspection notes"),
+    ("Did the lift inspection notes arrive?", "yes", "inspection notes"),
+    ("Inspect the lift and send the inspection notes", "yes", "inspection notes"),
+])
+def test_unproven_or_mixed_subjects_keep_both_breach_alerts(line, verdict, proof):
+    t = inspection_and_notes()
+    proposal = ResolveCommitment("e1#1", line, "inspection notes", said(verdict, proof))
+    t.say(ANNA, line, proposal)
+    assert len(notices(t.card, t.now + timedelta(days=6))) == 2
+
+
+def test_identical_subjects_in_two_promises_still_need_a_qualifier():
+    t = Ticket()
+    for day in ("Monday", "Friday"):
+        line = f"Send the assessment notes on {day}"
+        promise(t, line, line, f"send assessment notes {day}", due_quote=day)
+    proof = "The assessment notes arrived"
+    result = t.say(ANNA, proof, ResolveCommitment("e1#0", proof, "assessment notes",
+                                                 said("yes", proof)))
+    assert reasons(result) == [Reason.AMBIGUOUS_TARGET]
+
+
+def test_an_exact_qualifier_can_recover_a_label_without_closing_its_twin():
+    t = Ticket()
+    for color in ("белый", "чёрный"):
+        line = f"Настроим {color} рояль завтра"
+        promise(t, line, line, f"настроить {color} рояль", due_quote="завтра")
+    line = "Подтверждаю, белый рояль настроен"
+    question = "Какой рояль настроен?"
+    t.say(IVAN, question)
+    p = ResolveCommitment("e2#0", line, "чёрный рояль", context_quote=question)
+    judge = StubJudge({"verdict": "yes", "evidence_quote": line, "id": "C1",
+                       "target_quote": "настроить белый рояль", "context_quote": ""})
+    msg = message(t, line)
+    reader = VerifyingReader(Fixed([p]), Verifier(judge, CAL))
+    (verified,) = reader.extract_with_context(t.card, msg, t.log[-1][0]).proposals
+    assert verified.commitment_id == "e1#0"
+    assert verified.target_quote == "белый рояль"
+    white, black = apply(t.card, msg, [verified], CAL).card.commitments
+    assert white.state is CommitmentState.FULFILLED and black.unresolved
+
+
+def move_pickup(subject, previous="среды", verdict="yes", item="образцы краски"):
+    t = Ticket()
+    original = f"В среду заберём {item} с вашего адреса."
+    action = f"забрать {item} с адреса клиента"
+    target = promise(t, original, original, action, due=WeekdayRef(2), due_quote="В среду")
+    line = f"Забор {subject} переносим со {previous} на пятницу."
+    t.say(IVAN, line, MakeCommitment(
+        Party.COMPANY, action, line, WeekdayRef(4), "на пятницу", supersedes=target,
+        target_quote=original, verification=said(verdict, line), reconciliation=said("yes", line)
+    ))
+    return t
+
+
+def test_verified_pickup_move_keeps_only_the_replacement_deadline(store):
+    from helpers import persist
+
+    t = move_pickup("образцов краски")
+    old, new = t.card.commitments
+    assert old.superseded_by == new.id
+    assert [n.commitment_id for n in notices(t.card, t.now + timedelta(days=6))] == [new.id]
+    persist(store, t)
+    assert store.replay(t.card.ticket_id) == t.card
+    historic = replay(t.card.ticket_id, t.log, CAL, guards=Guards(rules=9))
+    assert all(c.unresolved for c in historic.commitments)
+
+
+def test_a_pickup_move_allows_plural_case_endings_but_not_a_shared_prefix():
+    moved = move_pickup("складных планок", item="складные планки")
+    assert moved.card.commitments[0].superseded_by == moved.card.commitments[1].id
+    separate = move_pickup("складских планок", item="складные планки")
+    assert all(c.unresolved for c in separate.card.commitments)
+
+
+@pytest.mark.parametrize("change", [
+    {"subject": "образцов стекла"},
+    {"previous": "вторника"},
+    {"verdict": "unsure"},
+    {"item": "образцы краски 72"},
+])
+def test_an_uncertain_move_cannot_erase_the_original_breach(change):
+    t = move_pickup(**({"subject": "образцов краски"} | change))
+    old, new = t.card.commitments
+    assert old.unresolved and new.unresolved
+    assert len(notices(t.card, t.now + timedelta(days=6))) == 2
