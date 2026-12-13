@@ -1,5 +1,92 @@
 # Results: event memory against the baselines
 
+## Original bilingual handoffs on PR #41
+
+We froze the revised reader at `e622266`, then wrote and labeled
+[48 original synthetic conversations](review/april-handoffs.json). The same
+author wrote the prompts and the cases. These deliberately difficult examples
+measure promise tracking. They cannot establish a production success rate.
+
+All 300 messages were unique. We lowercased, folded ё to е and extracted word
+tokens. No complete message or four consecutive tokens matched the 11 archived
+splits, their underlying templates, the earlier six generated tickets, the
+18 short and handoff cases below or individual lines of the extraction prompt.
+The labels, wording and product code stayed fixed after the runs began.
+
+### Comparison
+
+Both versions used DeepSeek V4.1 Flash through `event_memory`. A pass requires
+the correct promises, owing sides, deadlines and states at both handoff and
+the final observation, with the correct breach and claim-review notices at
+the end. Progress and disputes need their own evidence. Facts and diagnosis
+steps are outside this score.
+
+| Measure | Before (`300091b`) | Revised (`e622266`) |
+| --- | ---: | ---: |
+| Both checkpoints correct | 25/48 | 38/48 |
+| Handoff correct | 32/48 | 43/48 |
+| Final observation correct | 28/48 | 38/48 |
+| Final promises matched / extra / missed | 58 / 9 / 1 | 58 / 0 / 1 |
+| Final exact states among matches | 43/58 | 48/58 |
+| Final deadlines among matches | 57/58 | 57/58 |
+| Final breach notices correct / extra / missed | 20 / 13 / 0 | 20 / 6 / 0 |
+| Final claim reviews correct / extra / missed | 7 / 2 / 2 | 7 / 3 / 2 |
+| Target quote refusals, including repeated checks | 10 on 8 tickets | 3 on 2 tickets |
+| Unread messages / failed runs | 0 / 0 | 0 / 0 |
+
+| Group | Before | Revised | Revised failures |
+| --- | ---: | ---: | --- |
+| L · Internal lookup and answer | 2/10 | 9/10 | L03 |
+| S · Separate outcomes and dates | 7/10 | 6/10 | S01, S05, S06, S07 |
+| T · Completion evidence | 6/8 | 7/8 | T08 |
+| D · Disputed claims and controls | 3/6 | 6/6 | None |
+| P · Partial work and controls | 4/6 | 5/6 | P02 |
+| E · Mixed cases and controls | 3/8 | 5/8 | E04, E06, E07 |
+
+Fourteen tickets improved. S06 alone regressed. The nine extra promises
+disappeared from L03, L05–L10, E05 and E08. This gain came alongside one
+missed separate illustration in S05 on both versions. On a separate offline
+check, applying just the literal span repair to the old direct proposals with
+their original verifier evidence recovered two claims (S02, D06) and one
+confirmation (T02). The live comparison includes the prompt changes too.
+
+### What still fails
+
+- Six excess breach notices came from five tickets. S01 confused the lift
+  inspection with the inspection notes. S06 could not disambiguate the white
+  piano from the black piano. S07 dated a report before monitoring ended.
+  E04 retained the original pickup date after rescheduling. E06 left two
+  statements open after the sender said both had gone out, producing two
+  breach notices in place of two claim reviews.
+- L03, E07 and P02 stayed claimed after the expected answer or confirmation.
+  P02 still cited the action label instead of the original upload promise.
+  T08 classified a reported send to the architect as partial work.
+- No matched open or claimed obligation was incorrectly marked fulfilled,
+  cancelled or superseded. The sample is too small to bound that risk tightly.
+
+### How to read the cases
+
+Each row holds the case ID, speakers, messages and expected promises. Speakers
+a and b are agents and c is the customer. Each promise lists the one-based
+message index, April due day, handoff state and final state. A null handoff
+state means the promise comes later. The same source and owing side are
+required for a match. Prefer equal deadlines and then use extraction order
+for ties. An open promise with a denial or partial evidence is labeled
+disputed or progress respectively.
+
+Use `bench.real_sources.to_ticket` with synthetic IDs, one message per minute
+starting Monday 5 April 2027 at 10:01 Moscow time. Change assignee from a to
+b 30 seconds after message four (six for E07, five for E08). Observe through
+12:00 Moscow time on April 10 to include scheduled checks. Use `run_all` with
+eight workers and event traces. Compare the card after the last handoff check
+and the final card with `lifecycle.notices` under the default policy. These
+are derived notices. Delivery through a live support channel was not tested.
+
+The revised version ran first with an empty response cache. The comparison
+reused identical requests. The two evaluations together cost $0.07888
+according to the ledger. Pilot decisions should also use independently
+reviewed tickets drawn from actual client workflows.
+
 ## Fresh synthetic evaluation after PR #40
 
 The candidate was frozen at `cea2b04` before drawing the tickets. All calls used
