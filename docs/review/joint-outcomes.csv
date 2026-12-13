@@ -1,0 +1,47 @@
+case,merged_42,first_run,revised
+D02,claimed / claimed,claimed / claimed,claimed / claimed
+D15,progress / progress,progress / progress,progress / progress
+D22,claimed / claimed,claimed / claimed,claimed / claimed
+D27,progress / progress,progress / progress,progress / progress
+H16,open / open,open / open,open / open
+J01,open+open / open+open,open+open / open+open,open+open / open+open
+J02,open+missing / claimed+missing,open+missing / claimed+missing,open+missing / claimed+missing
+J03,open+open / open+open,pass,pass
+J04,open+open / open+open,open+open / open+open,pass
+J05,open+open / open+fulfilled,pass,pass
+J06,open+missing / claimed+missing,open+missing / claimed+missing,open+missing / claimed+missing
+J07,open+open / open+open,pass,pass
+J08,open+open / open+open,open+open / open+open,pass
+J09,open+missing / claimed+missing,open+missing / claimed+missing,open+missing / claimed+missing
+J10,open+open / open+open,open+open / open+open,open+open / open+open
+J11,open+open / open+open,pass,pass
+J12,open+open / open+fulfilled,open+open / open+fulfilled,pass
+J13,open+open / open+open,open+open / open+open,open+open / open+open
+J14,open+open / open+open,pass,pass
+J15,open+open / fulfilled+open,pass,pass
+J16,open+open / open+open,pass,pass
+J17,open+open / open+open,open+open / open+open,open+open / open+open
+J18,open+open / open+open,pass,pass
+J19,open+open / open+fulfilled,open+open / open+fulfilled,open+open / open+fulfilled
+J20,open+open / open+open,pass,pass
+J21,open+open / open+open,pass,pass
+J22,open+open / fulfilled+open,open+open / claimed+claimed,open+open / claimed+claimed
+J23,open+missing / open+missing,open+missing / open+missing,open+missing / open+missing
+J24,open+open / open+open,open+open / open+open,open+open / open+open
+J25,open+open / open+fulfilled,pass,pass
+J26,open+open / open+open,open+open / open+open,pass
+J27,open+open / open+open,open+open / open+open,open+open / open+open
+J28,open+open / open+open,pass,pass
+J29,open+open / fulfilled+open,pass,pass
+J30,open+open / open+open,pass,pass
+N02,open+missing / open+missing,open+missing / open+missing,open+missing / open+missing
+N06,open+missing / open+missing,open+missing / open+missing,open+missing / open+missing
+N07,pass,open+open / claimed+claimed,pass
+N18,open+missing / open+missing,open+missing / open+missing,open+missing / open+missing
+N28,open+missing / open+missing,open+missing / open+missing,open+missing / open+missing
+R06,open / open,open / open,open / open
+R09,open / open,open / open,open / open
+R24,open / open,open / open,open / open
+T10,n/a,n/a,open+open / open+open
+T13,n/a,n/a,open+missing / claimed+missing
+T15,n/a,n/a,open+open / open+open

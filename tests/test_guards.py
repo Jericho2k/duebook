@@ -935,6 +935,7 @@ def test_a_verified_joint_report_raises_two_independent_reviews_and_replays(stor
     "Were both invoices sent?", "Both invoices will be sent.", "Only one of both invoices sent.",
     "Both invoices weren't sent.", "Both invoices partially uploaded.", "Both photos were sent.",
     "One invoice sent.", "Both invoices are ready.",
+    "Both invoices were sent last quarter.", "Both invoices were sent in 2024.",
 ])
 def test_an_incomplete_or_unrelated_report_cannot_downgrade_either_breach(line):
     t = invoice_pair()
@@ -953,6 +954,25 @@ def test_a_third_obligation_or_different_sources_prevent_a_joint_claim():
         line = f"send {area} invoice"
         promise(t, line, line, line)
     assert not joint_report(t)
+
+
+def test_short_plural_item_must_be_named_in_a_current_report():
+    t = Ticket()
+    t.say(IVAN, "Завтра пришлю акт приёмки и акт списания.",
+          MakeCommitment(Party.AGENT, "прислать акт приёмки", "пришлю акт приёмки"),
+          MakeCommitment(Party.AGENT, "прислать акт списания", "акт списания"))
+    assert not joint_report(t, "Оба акта выслали два года назад.")
+    assert not joint_report(t, "Оба акта отправили в прошлом месяце.")
+    assert not joint_report(t, "Оба договора отправлены.")
+    assert joint_report(t, "Оба акта высланы.")
+
+
+def test_soft_sign_is_replaced_by_the_plural_ending_in_a_joint_report():
+    t = Ticket()
+    t.say(IVAN, "Вышлю тетрадь по физике и тетрадь по химии.",
+          MakeCommitment(Party.AGENT, "выслать тетрадь по физике", "Вышлю тетрадь по физике"),
+          MakeCommitment(Party.AGENT, "выслать тетрадь по химии", "тетрадь по химии"))
+    assert joint_report(t, "Обе тетради отправлены.")
 
 
 def test_an_individual_veto_blocks_the_pair_in_either_proposal_order():

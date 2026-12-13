@@ -71,6 +71,7 @@ from .closing import (
     names_beyond,
     names_dropped,
     names_other,
+    names_pair_item,
     negated,
     overlap,
     quote_identifies,
@@ -745,7 +746,7 @@ def joint_candidate(card: Card, event: MessagePosted) -> ClaimPair | None:
         return None
     for c in pair:
         if (c.state is not CommitmentState.OPEN or c.disputes or c.source.seq >= event.seq
-                or not shares_name(event.text, (c.source.quote,))):
+                or not names_pair_item(event.text, c.source.quote)):
             return None
     if (_norm(a.source.quote) == _norm(b.source.quote)
             or any(c.source.event_id == a.source.event_id and c not in pair

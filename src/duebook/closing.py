@@ -312,6 +312,13 @@ def denies(text: str) -> bool:
     return negated(text) or bool(re.search(r"n['’]t\b", text, re.I))
 
 
+_REPORTED = re.compile(
+    r"\b(sent|emailed|mailed|uploaded|shipped|dispatched|delivered|completed|"
+    r"(?:отправил|выслал|загрузил|передал|доставил|завершил)[аи]?|"
+    r"отправлены|высланы|загружены|переданы|доставлены|завершены)\b"
+)
+
+
 def reports_both(text: str) -> bool:
     """Require a completed action and explicit scope in a single affirmative statement."""
     tokens = set(words(text))
@@ -322,13 +329,28 @@ def reports_both(text: str) -> bool:
                           "pending", "still", "could", "should", "would", "might", "waiting",
                           "одну", "один", "только", "частично", "но", "кроме", "если", "будут",
                           "ждут", "ожидают", "почти", "осталось"}
-        and bool(re.search(
-            r"\b(sent|emailed|mailed|uploaded|shipped|dispatched|delivered|completed|"
-            r"(?:отправил|выслал|загрузил|передал|доставил|завершил)[аи]?|"
-            r"отправлены|высланы|загружены|переданы|доставлены|завершены)\b",
-            _ws(text),
-        ))
+        and not re.search(
+            r"\b(last|previous\w*|old|earlier|ago|yesterday|formerly|prior|(?:19|20)\d\d|"
+            r"прошл\w*|предыдущ\w*|старые|старых|раньше|назад|вчера|прежн\w*)\b", _ws(text),
+        )
+        and bool(_REPORTED.search(_ws(text)))
     )
+
+
+def names_pair_item(report: str, original: str) -> bool:
+    """A shared verb cannot identify the objects. Allow short nouns in the plural."""
+    subject = _REPORTED.sub("", _ws(report))
+    named = set(words(subject)) - {"both", "оба", "обе"}
+    for term in content(original):
+        if term.word in named:
+            return True
+        if term.word.isascii() and term.word + "s" in named:
+            return True
+        if re.fullmatch(r"[а-я]{3,}", term.word):
+            root = re.sub(r"[уюеь]$", "", term.word)
+            if len(root) >= 3 and any(root + ending in named for ending in ("а", "ы", "и", "я")):
+                return True
+    return False
 
 
 def confirms(text: str) -> bool:
