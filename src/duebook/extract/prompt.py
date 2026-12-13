@@ -57,9 +57,17 @@ model X") — those are not changes.
 
 commitments — the speaker's side becomes accountable for something \
 happening, whoever does the work.
-- "quote": the whole clause that makes the promise, with what it is about \
-("Уточню на складе и напишу вам до пятницы", not "напишу вам до пятницы"): \
-it is the promise's wording in the record from then on.
+- One entry per independently checkable outcome, even with one owner or date.
+"I'll retest the scanner and report the results" promises both a retest and a
+report. "We will monitor and inform you" likewise. A method, purpose or object
+of one action ("connect to deploy", "send a report with results") is not a
+second promise. Keep the actual action ("connect"), including its purpose.
+- "quote": copy the distinct clause for each outcome ("retest the scanner",
+"report the results"). Name the shared object but keep the actions distinct:
+"retest scanner" and "report scanner results". Do not put one action's verb in
+the other action. Copy a shared deadline to each item it governs.
+Keep one quote for one outcome even when it takes several steps
+("Уточню на складе и напишу вам до пятницы").
 - "action": what will happen AND what it affects — the order, item, \
 workspace, refund or document by name ("вернуть деньги за чехол", \
 "восстановить доступ к пространству Альфа"), never just "вернуть деньги". \
@@ -109,6 +117,11 @@ it: the customer confirming what the company did, the company confirming \
 what the customer sent. Bare thanks or acknowledgement ("thanks", \
 "спасибо", "ok, waiting", "thanks for keeping me posted") names no deed and \
 confirms nothing.
+A message can also perform the promised work: a promised update giving the
+investigation result, the requested test results, or the link to join a
+promised session. Propose resolved for that item. Check each sibling action
+separately. A test result does not confirm deployment to another environment.
+Use earlier claims or progress to identify the subject, never as new proof.
 cancelled — the message says a listed commitment is no longer needed.
 For both: "id" is the commitment; "target_quote" is copied character for \
 character from THAT commitment's "said" text in the record (not from the new \
@@ -213,6 +226,10 @@ def render_card(
             local = c.due.deadline.due_at.astimezone(cal.tz)
             due = f" | due {local:%Y-%m-%d %H:%M}"
         said = f' | said: "{c.source.quote}"'
+        if c.progress:
+            said += f' | progress #{c.progress[-1].seq}: "{c.progress[-1].quote}"'
+        if c.resolution:
+            said += f' | unconfirmed claim #{c.resolution.seq}: "{c.resolution.quote}"'
         lines.append(
             f"- {alias} [{c.owner.value}, {status_at(c, now).value}] {c.action}{due}{said}"
         )

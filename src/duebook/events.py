@@ -7,7 +7,7 @@ which is what makes a card replayable, auditable and comparable between runs.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime
 from enum import StrEnum
 
@@ -106,3 +106,13 @@ class PromiseCheck(Event):
     commitment_id: str
     kind: CheckKind
     messages: tuple[MessagePosted, ...]
+
+    # A sampled history must never turn an older question into the preceding turn.
+    context_gaps: tuple[str, ...] = field(default=(), metadata={"omit_default": True})
+
+    def previous_turn(self, proof: MessagePosted) -> MessagePosted | None:
+        if proof.id in self.context_gaps:
+            return None
+        return max((m for m in self.messages if m.seq < proof.seq and m.public
+                    and m.author.side is other_side(proof) and m.text.strip()),
+                   key=lambda m: m.seq, default=None)

@@ -287,9 +287,7 @@ def _apply_check(card, event: PromiseCheck, proposals, guards: Guards) -> Outcom
         if target is None or not target.unresolved or proof.seq <= target.source.seq:
             rejections.append(Rejection(p, Reason.UNKNOWN_TARGET))
             continue
-        previous = max((m for m in event.messages if m.seq < proof.seq and m.public
-                        and m.author.side is other_side(proof) and m.text.strip()),
-                       key=lambda m: m.seq, default=None)
+        previous = event.previous_turn(proof)
         source = Source(proof.id, proof.seq, proof.author.id, proof.author.side, p.quote)
         updated, reasons = _resolve_commitment(card, proof, p, source, guards, previous)
         if reasons:

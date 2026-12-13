@@ -311,6 +311,12 @@ estimated pessimistically for Russian; pass a real tokenizer's counter as
 
 ## The benchmark
 
+[Promise evidence tests](docs/results.md#promise-evidence-and-compound-actions)
+compare compound actions and late handoffs with merged main. The reader asks
+for a separate quote and deadline for each independently checkable outcome.
+A check can recover an older question and reply from a long ticket. It records
+gaps so a skipped question cannot lend its answer to an earlier one.
+
 The [Round 11 reliability audit](docs/results.md#reliability-audit-of-round-11)
 covers exact lifecycle states, ticket correctness across handoffs, and which
 alerts required review. The [real-ticket recheck](docs/real-world.md#recheck-on-merged-main-fc4b3ff)

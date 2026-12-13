@@ -1,5 +1,71 @@
 # Results: event memory against the baselines
 
+## Promise evidence and compound actions
+
+Development checks on synthetic tickets, compared with merged main `b596fb4`.
+The prompts were adjusted after inspecting the cases. These are regression
+examples, not estimates of accuracy on new tickets.
+
+### Can a late handoff still find the evidence?
+
+For each kept company commitment with a later handoff, take the oracle's
+opening quote and action and ask which messages would be shown if the
+commitment were still open. Count the planted resolution message by sequence.
+Use archived rewrites, public history through the handoff and 6,400 UTF-8 bytes
+for the message list. No model judges the answer.
+
+| Split | First eligible handoff, both | Last handoff, newest first | Last handoff, ranked |
+| --- | ---: | ---: | ---: |
+| test6-implicit | 98/98 | 77/98 | 98/98 |
+| test5 | 127/127 | 65/127 | 127/127 |
+
+Run `pytest -q tests/test_bench.py -k last_handoff` to check the last column.
+The stress test deliberately revisits promises the oracle already closed.
+In the saved decision 0008 runs only 10 of 1,419 scheduled checks had an
+already settled gold promise. Both selectors retained its resolution in
+all 10. Historical replay reproduced all 40 tickets' checkpoints.
+
+All five empty checks on the two [Mendeley tickets](real-world.md) had zero
+eligible public messages after the promise at check time. Changing the
+ranking cannot help there. Both saved runs replayed unchanged with the
+study calendar. No new real-ticket inference was run.
+
+### What the live reader did
+
+Twelve short synthetic conversations through the existing event memory
+method on DeepSeek V4.1 Flash, DeepInfra FP8. January 11, 2027 at 10:01
+Moscow time, one minute between messages. Each row describes the final card.
+
+| Scenario | Merged main | Candidate |
+| --- | --- | --- |
+| Retest scanner and report results tomorrow, then agent reports retest complete | One open | Retest claimed, report open, both due Jan 12 |
+| Monitor export until Friday and send summary on Monday | Two open | Two open, Jan 15 and Jan 11 |
+| Завтра проверю выгрузку и пришлю отчёт в пятницу | One due Jan 15 | Two due Jan 12 and Jan 15 |
+| Invoice and signed contract tomorrow, then invoice receipt | One open | Invoice fulfilled, contract open |
+| Connect to deploy a patch | One | One |
+| Send a report with scanner results | One | One |
+| Status update with no news | None | None |
+| Staging deployment, unrelated exchange, explicit confirmation | Fulfilled | Fulfilled |
+| Staging and production fixes, staging tested | Staging claimed, production open | Staging fulfilled, production open |
+| Deliver meeting link | Fulfilled | Fulfilled |
+| Agent says invoice sent, customer denies receipt | Claimed | Claimed |
+| Investigate import and send update, then agent gives cause | One open | Investigation open, update fulfilled |
+
+The Monday after Friday example still needs temporal work. Both runs
+resolved “on Monday” to the day of the message. An explicit denial left the
+invoice claimed, still subject to review. The causal update did not settle
+the separate investigation.
+
+Seven separate handoff probes seeded an invoice promise and placed ten
+identical long status pings after the evidence. The final candidate recovered
+direct receipt and a question answered “Yes”. Denial, retraction, a missing
+preceding turn, ambiguous invoices and preparation without sending all stayed
+open. The last case missed a progress note. The English question check used
+the saved live verdict after trimming the leading auxiliary in the proposed
+context quote. One transient disconnect interrupted an intermediate run.
+Across development and retries the 97 cached provider responses reported
+$0.012135. A disconnected request can have unreported charges.
+
 ## Reliability audit of Round 11
 
 Offline rescoring of the saved runs behind [Round 11](../results/round11/reconciliation.json).

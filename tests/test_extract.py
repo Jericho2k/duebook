@@ -570,3 +570,27 @@ def test_incremental_cost_is_linear_and_rereading_is_quadratic():
     assert long.incremental_usd == pytest.approx(short.incremental_usd * 10)
     assert long.reread_usd > short.reread_usd * 40
     assert long.ratio > short.ratio
+
+
+def test_compound_promise_keeps_independent_clauses_and_a_shared_deadline():
+    ticket = Ticket()
+    card = ticket.card
+    ticket.say(IVAN, "Tomorrow I will retest the scanner and report the results.")
+    event = ticket.log[-1][0]
+    clauses = ("retest the scanner", "report the results")
+    model = FakeModel(output(commitments=[
+        {"owner": "agent", "action": action, "quote": clause, "due_quote": "Tomorrow",
+         "due": due(kind="day", days_ahead=1), "supersedes": None, "target_quote": None}
+        for action, clause in zip((clauses[0], "report scanner results"), clauses, strict=True)
+    ]))
+    proposals = Extractor(model, CAL).extract(card, event).proposals
+    ticket.card = apply(card, event, proposals, CAL).card
+    retest, report = ticket.card.commitments
+    assert retest.id != report.id and retest.due == report.due and retest.due is not None
+    assert (retest.source.quote, report.source.quote) == clauses
+    ticket.say(IVAN, "I retested the scanner", ResolveCommitment(
+        retest.id, "I retested the scanner", "retest the scanner"
+    ))
+    assert [c.state for c in ticket.card.commitments] == [
+        CommitmentState.CLAIMED, CommitmentState.OPEN
+    ]
