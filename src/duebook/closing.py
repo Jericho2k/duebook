@@ -312,6 +312,22 @@ def denies(text: str) -> bool:
     return negated(text) or bool(re.search(r"n['’]t\b", text, re.I))
 
 
+_NO_RESULT = re.compile(
+    r"\bnothing (?:(?:has |had )?(?:arrived|changed)|came through|"
+    r"(?:was|has been|had been|got) (?:recovered|restored|received|delivered|refunded|returned))\b"
+)
+
+
+def nothing_received(text: str, target: Iterable[str] | None = None) -> bool:
+    """A negative result needs a subject beyond the negated verb itself."""
+    statement = _ws(text)
+    if re.search(r"\?|\b(?:except|unless|if|but|until|previously|yesterday)\b", statement):
+        return False
+    return bool(_NO_RESULT.search(statement)) and (
+        target is None or shares_name(_NO_RESULT.sub("", statement), target)
+    )
+
+
 _REPORTED = re.compile(
     r"\b(sent|emailed|mailed|uploaded|shipped|dispatched|delivered|completed|"
     r"(?:отправил|выслал|загрузил|передал|доставил|завершил)[аи]?|"

@@ -11,12 +11,14 @@ message nobody read. The caller holds the ticket at that event and retries.
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, field, replace
 from typing import Protocol
 
 from ..card import Card
+from ..closing import denies
 from ..events import Event, MessagePosted, PromiseCheck
-from ..proposals import Proposal, Unreadable
+from ..proposals import MakeCommitment, Proposal, Unreadable
 from ..reducer import Outcome, apply
 from ..slots import DEFAULT as DEFAULT_VOCABULARY
 from ..slots import Vocabulary
@@ -143,6 +145,60 @@ def mark_useful(calls: tuple[ModelCall, ...], before: Card, outcome: Outcome, ev
             call.useful = card != outcome.card
 
 
+_DELIVERY_PAIR = re.compile(
+    r"\b(?P<verb>send|ship|post|email|forward|mail|upload|put up|deliver|dispatch)\s+"
+    r"(?:both )?(?:the|a|an|your|our) (?P<left>[a-z-]+) (?P<item>[a-z-]+)"
+    r" and (?P<second>(?:the|a|an|your|our) (?P<right>[a-z-]+) (?P=item))"
+    r"(?P<tail>.*)", re.I,
+)
+_RU_DELIVERY_PAIR = re.compile(
+    r"\b(?P<verb>загруз|отправ|достав)(?:им|лю|ю) (?P<item>[а-яё-]+) (?P<left>[а-яё-]+)"
+    r" и (?P<second>(?P=item) (?P<right>[а-яё-]+))(?P<tail>.*)", re.I,
+)
+
+
+def _deliverables(proposals: list[Proposal], text: str) -> list[Proposal]:
+    """Keep distinct items under a shared delivery verb and a single deadline."""
+    promises = [p for p in proposals if isinstance(p, MakeCommitment)]
+    if not 1 <= len(promises) <= 2 or any(p.supersedes or p.after_due_quote for p in promises):
+        return proposals
+    if denies(text) or re.search(r"[\n?]|\b(if|unless|если)\b", text, re.I):
+        return proposals
+    pair = _DELIVERY_PAIR.search(text) or _RU_DELIVERY_PAIR.search(text)
+    if not pair or pair["left"].lower() == pair["right"].lower():
+        return proposals
+    if pair["right"].lower() in {"same", "other", "original", "identical"}:
+        return proposals
+    p = promises[0]
+    tail = pair["tail"].strip().rstrip(".!")
+    if tail and tail != p.due_quote:
+        return proposals
+    russian = pair.re is _RU_DELIVERY_PAIR
+    separator = " и " if russian else " and "
+    first = text[pair.start():pair.start("second")][:-len(separator)]
+    second = pair["second"]
+    verb = pair["verb"] + ("ить" if russian else "")
+    action = f"{verb} {second}"
+    if len(promises) == 2:
+        # A copied verb can make the second quote nonliteral. Remove only that verb.
+        q = promises[1]
+        if (p.quote == first and q.action == q.quote == action and q.quote not in text
+                and p.owner is q.owner and p.due == q.due):
+            return [replace(x, quote=second) if x is q else x for x in proposals]
+        return proposals
+    if p.quote not in text or text[pair.start():pair.end("second")] not in p.quote:
+        return proposals
+    left = (rf"{pair['item']} {pair['left']}" if russian else
+            rf"(?:both )?(?:the|a|an|your|our) {pair['left']} {pair['item']}")
+    label = rf"{verb} {left}{separator}{re.escape(second)}"
+    if not re.fullmatch(label, p.action, re.I):
+        return proposals
+    index = proposals.index(p)
+    left_action = re.sub(r"\bboth ", "", p.action[:-len(separator + second)], flags=re.I)
+    return [*proposals[:index], replace(p, action=left_action, quote=first),
+            replace(p, action=action, quote=second), *proposals[index + 1:]]
+
+
 @dataclass(slots=True)
 class Extractor:
     model: JsonModel
@@ -168,6 +224,8 @@ class Extractor:
                                            previous=previous)  # fmt: skip
         completion = self._complete(messages)
         proposals, malformed = parse_output(completion.data, aliases)
+        if event.public and not malformed:
+            proposals = _deliverables(proposals, event.text)
         return Extraction(tuple(proposals), tuple(malformed), completion.usage, completion.retried)
 
     def _complete(self, messages: list[dict[str, str]]) -> Completion:

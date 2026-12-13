@@ -296,6 +296,56 @@ def test_extraction_flows_through_the_reducer_end_to_end():
     assert extraction.usage.reported_usd == 0.0001
 
 
+def _read_items(line, *items):
+    model = FakeModel(output(commitments=[
+        {"owner": "company", "action": action, "quote": quote,
+         "due": due(kind="day", days_ahead=1), "due_quote": line.split()[0]}
+        for action, quote in items
+    ]))
+    t = Ticket()
+    event = MessagePosted(id="e1", ticket_id="T-1", seq=1, at=t.now, author=IVAN, text=line)
+    return Extractor(model, CAL).extract(t.card, event).proposals
+
+
+@pytest.mark.parametrize(("line", "action", "objects"), [
+    ("Tomorrow we'll ship your cotton apron and the linen apron.",
+     "ship the cotton apron and the linen apron", ("ship your cotton apron", "the linen apron")),
+    ("Завтра загрузим карту леса и карту озера.",
+     "загрузить карту леса и карту озера", ("загрузим карту леса", "карту озера")),
+])
+def test_distinct_items_share_a_deadline_but_keep_their_literal_sources(line, action, objects):
+    items = _read_items(line, (action, line))
+    assert tuple(p.quote for p in items) == objects
+    assert all(p.due == DayRef(1) and p.due_quote == line.split()[0] for p in items)
+    assert items[0].action != items[1].action
+    t = Ticket()
+    t.say(IVAN, line, *items)
+    assert len(t.card.commitments) == 2
+    assert all(c.due.confidence is Confidence.HIGH for c in t.card.commitments)
+
+
+def test_shared_verb_can_be_removed_only_from_the_matching_second_quote():
+    line = "Tomorrow we'll email the spring guide and the autumn guide."
+    first = "email the spring guide"
+    second = "email the autumn guide"
+    a, b = _read_items(line, (first, first), (second, second))
+    assert a.quote == first and b.quote == "the autumn guide" and b.action == second
+    wrong = "email the winter guide"
+    assert _read_items(line, (first, first), (wrong, wrong))[1].quote == wrong
+
+
+@pytest.mark.parametrize("action", [
+    "send the entry pass and the entry pass",
+    "send the building pass and the same pass",
+    "send the entry pass and the exit pass together in one envelope",
+    "send the school pass and the theatre pass or a refund",
+])
+def test_uncertain_coordination_keeps_the_original_proposal(action):
+    line = f"Tomorrow we'll {action}."
+    (item,) = _read_items(line, (action, line))
+    assert item.action == action and item.quote == line
+
+
 def test_events_without_text_cost_nothing():
     from duebook import AssigneeChanged
 

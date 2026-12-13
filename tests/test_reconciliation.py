@@ -380,6 +380,34 @@ def test_denial_cannot_choose_between_two_invoices():
     assert result.rejections[0].reason is Reason.AMBIGUOUS_TARGET
 
 
+def test_short_negative_result_uses_the_named_evidence_and_respects_historical_rules(store):
+    from duebook.lifecycle import NoticeKind, notices
+    from duebook.reducer import Guards
+
+    t = claimed_invoice()
+    before = t.card
+    line = "I checked for the invoice, nothing arrived."
+    p = replace(DISPUTE, quote="nothing arrived", verification=Verification(Verdict.YES, line))
+    t.wait(hours=3).say(ANNA, line, p)
+    (event, ps) = t.log[-1]
+    old = apply(before, event, ps, CAL, guards=Guards(rules=11))
+    assert old.card.commitments[0].state is CommitmentState.CLAIMED
+    assert t.card.commitments[0].disputes[0].denial.quote == line
+    assert [n.kind for n in notices(t.card, t.now)] == [NoticeKind.BREACHED]
+    persist(store, t)
+    assert store.replay(t.card.ticket_id) == t.card
+
+
+def test_unrelated_or_qualified_negative_results_cannot_turn_reviews_into_breaches():
+    t = claimed_invoice()
+    for line in ("Nothing arrived", "For my passport, nothing arrived",
+                 "Nothing arrived except the invoice", "What if nothing arrived for the invoice?",
+                 "The invoice arrived and nothing was wrong"):
+        proof = Verification(Verdict.YES, line)
+        t.say(ANNA, line, replace(DISPUTE, quote=line, verification=proof))
+    assert t.card.commitments[0].state is CommitmentState.CLAIMED
+
+
 def test_partial_work_is_recorded_once_across_message_and_handoff():
     from duebook.extract.schema import parse_output
 

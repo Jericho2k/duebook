@@ -21,6 +21,7 @@ from ..closing import (
     confirms_reply,
     denies,
     exact_subject,
+    nothing_received,
     overlap,
     quote_identifies,
     shares_name,
@@ -358,7 +359,8 @@ class VerifyingReader:
                 if corroborating:
                     quote = verdict.evidence_quote
                     if not (vouches(verdict, event.text) and quote in event.text
-                            and (denies(quote) if p.disputed else confirms_reply(quote))
+                            and ((denies(quote) or nothing_received(quote)) if p.disputed
+                                 else confirms_reply(quote))
                             and shares_name(quote, (target.source.quote,))):
                         continue
                     p = replace(p, quote=quote)
@@ -547,6 +549,13 @@ def _literal_target(p: ResolveCommitment, target: Commitment, card: Card,
                 or not exact_subject(span, p.verification.evidence_quote, event.text, rivals,
                                      p.quote)):
             return p
+        # A coordinated second object borrows its verb from the first source span.
+        if source == span and any(
+            c.source.event_id == target.source.event_id and c.id != target.id
+            and c.owner is target.owner and c.action.startswith(verb + " ")
+            and c.source.quote.startswith(verb + " ") for c in card.commitments
+        ):
+            return replace(p, target_quote=source)
         # A Russian action label uses the infinitive where the speaker used the future.
         if not pattern:
             if not re.fullmatch(r"[а-яё]{4,}ить", verb, re.I):
@@ -571,7 +580,7 @@ def _leans_on(previous: MessagePosted | None, p: Proposal, target: Commitment) -
 def _claim_reply(card: Card, event: MessagePosted) -> ResolveCommitment | None:
     """Check a named receipt or denial even if the extractor omitted it."""
     owing = other_side(event)
-    disputed = denies(event.text)
+    disputed = denies(event.text) or nothing_received(event.text)
     if owing is None or "?" in event.text or not (disputed or confirms_reply(event.text)):
         return None
     matches = [c for c in card.commitments if c.unresolved and c.owner.side is owing
