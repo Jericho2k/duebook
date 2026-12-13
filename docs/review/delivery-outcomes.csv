@@ -1,0 +1,27 @@
+case,merged_43,first_run,receipt_rerun
+W03,open+missing / open+missing,open+open / open+open,open+open / open+open
+W07,open+missing / open+missing,open+open / open+open,open+open / open+open
+W08,open+missing / open+missing,open+open / open+open,open+open / open+open
+W09,open+missing / open+missing,open+missing / open+missing,open+missing / open+missing
+W11,open+missing / open+missing+extra_open,open+missing / open+missing+extra_open,open+missing / open+missing+extra_open
+W13,open+missing / open+missing,open+open / open+open,open+open / open+open
+X02,open+missing / open+missing,open+missing / open+missing,open+missing / open+missing
+X03,open+missing / open+missing,open+open / open+fulfilled,open+open / open+fulfilled
+X05,open+missing / claimed+missing,open+missing / claimed+missing,open+missing / claimed+missing
+X08,open+open / open+open,open+open / open+open,open+open / open+open
+X09,open+missing / fulfilled+missing,open+missing / fulfilled+missing,open+missing / fulfilled+missing
+X11,open+missing / open+missing,open+open / open+open,open+open / open+open
+X13,open+missing / open+missing,open+open / open+open,open+open / open+fulfilled
+Y01,claimed / claimed,claimed / disputed,claimed / disputed
+Y02,open / open,open / open,open / open
+Y03,claimed / claimed,claimed / claimed,claimed / claimed
+Y05,claimed / claimed,claimed / disputed,claimed / disputed
+Y06,progress / progress,progress / progress,progress / progress
+Y07,claimed / claimed,claimed / disputed,claimed / disputed
+Y09,claimed / claimed,claimed / disputed,claimed / disputed
+Y10,claimed / claimed,claimed / claimed,claimed / claimed
+Y11,claimed / claimed,claimed / disputed,claimed / disputed
+Y13,claimed / claimed,claimed / disputed,claimed / disputed
+Y15,claimed / claimed,claimed / disputed,claimed / disputed
+Z06,claimed / claimed,claimed / claimed,claimed / claimed
+Z09,open / fulfilled,open / fulfilled,open / fulfilled

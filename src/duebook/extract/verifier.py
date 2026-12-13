@@ -29,6 +29,7 @@ from ..closing import (
 )
 from ..events import Event, MessagePosted, PromiseCheck, other_side
 from ..proposals import (
+    AssertFact,
     CancelCommitment,
     ClaimPair,
     MakeCommitment,
@@ -331,7 +332,7 @@ class VerifyingReader:
             reply = _possible_reply(card, event, previous) if previous else ()
             if reply:
                 pending = (*pending, *reply)
-            elif followup := _claim_reply(card, event):
+            elif followup := _named_reply(card, event, extraction):
                 pending = (*pending, followup)
         for p in pending:
             target = card.commitment(target_of(p) or "")
@@ -358,6 +359,8 @@ class VerifyingReader:
                                 event.ticket_id, event.seq, target.id, verdict.model)  # fmt: skip
                 if corroborating:
                     quote = verdict.evidence_quote
+                    if not target.resolution and quote != event.text.strip():
+                        continue
                     if not (vouches(verdict, event.text) and quote in event.text
                             and ((denies(quote) or nothing_received(quote)) if p.disputed
                                  else confirms_reply(quote))
@@ -577,7 +580,30 @@ def _leans_on(previous: MessagePosted | None, p: Proposal, target: Commitment) -
     return previous.author.side is target.owner.side and (bool(p.context_quote) or not named)
 
 
-def _claim_reply(card: Card, event: MessagePosted) -> ResolveCommitment | None:
+def _item_receipt(
+    first: Commitment, second: Commitment, text: str, extraction: Extraction,
+) -> ResolveCommitment | None:
+    """A fact can confirm just one item from a shared promise."""
+    if (first.source.event_id != second.source.event_id or first.resolution or second.resolution
+            or extraction.malformed or len(extraction.proposals) != 1):
+        return None
+    fact = extraction.proposals[0]
+    if not isinstance(fact, AssertFact) or fact.quote != text:
+        return None
+    for item, rival in ((first, second), (second, first)):
+        subject = item.action.partition(" ")[2]
+        if not subject or not re.fullmatch(rf"(?:only )?{re.escape(subject)} arrived[.!]?",
+                                           text, re.I):
+            continue
+        if exact_subject(subject, text, text, [(rival.source.quote, rival.action)],
+                         item.source.quote):
+            return ResolveCommitment(item.id, text, item.source.quote)
+    return None
+
+
+def _named_reply(
+    card: Card, event: MessagePosted, extraction: Extraction,
+) -> ResolveCommitment | None:
     """Check a named receipt or denial even if the extractor omitted it."""
     owing = other_side(event)
     disputed = denies(event.text) or nothing_received(event.text)
@@ -585,6 +611,8 @@ def _claim_reply(card: Card, event: MessagePosted) -> ResolveCommitment | None:
         return None
     matches = [c for c in card.commitments if c.unresolved and c.owner.side is owing
                and shares_name(event.text, (c.source.quote, c.action))]
+    if len(matches) == 2 and not disputed:
+        return _item_receipt(*matches, event.text.strip(), extraction)
     if len(matches) != 1 or not matches[0].resolution:
         return None
     target = matches[0]
