@@ -1,5 +1,108 @@
 # Results: event memory against the baselines
 
+## Fresh synthetic evaluation after PR #40
+
+The candidate was frozen at `cea2b04` before drawing the tickets. All calls used
+the shipped `event_memory` method and DeepSeek V4.1 Flash. These small samples
+measure specific behavior on synthetic conversations. They cannot establish a
+pilot success rate. No real tickets went to the provider.
+
+### Twelve short conversations
+
+Each starts on Monday 11 January 2027 at 10:01 Moscow time, one minute per
+message. A disputed result requires an intermediate claim, an open obligation
+and a linked denial. Progress requires a linked step and an open obligation.
+Weekdays are January dates in action order. The [cases and expected results](review/claim-holdout.json)
+were written before seeing either version's responses. Each version ran once.
+
+| Case | Expected | PR #40 (`a311efc`) | Candidate |
+| --- | --- | --- | --- |
+| D1 certificate, D2 акт сверки | Disputed | Both claimed | Both disputed |
+| D3 denial about a different item | Claimed | Claimed | Claimed |
+| D4 receipt | Fulfilled | Fulfilled | Fulfilled |
+| W1 analysis after collection | 14, 18 | 14, 11 | 14, 18 |
+| W2 итоги наблюдения | 15, 18 | 15, 11 | 15, 18 |
+| W3 independent tasks | 15, 11 | 15, 11 | 15, 11 |
+| W4 findings after monitoring | 13, 19 | 13, 12 | 13, 19 |
+| P1 signed, P2 заполнил | Progress | Both open without progress | Both progress |
+| P3 generic update | Open without progress | Open | Open |
+| P4 audit log reportedly sent | Claimed | Claimed | Open |
+| **Passed** | **12** | **5** | **11** |
+
+P4 was a regression. The verifier agreed that the agent reported sending the
+log. The reader quoted “send the audit log” from “send you the audit log”.
+The missing word led the reducer to reject the target. Both versions ran
+with separate empty caches and together cost $0.00750.
+
+### Six new generated tickets
+
+Run `generate(seed=65616450, count=6)` with the standard profile, original
+template wording and default calendar. Use `run_all` with six workers, then
+`score_ticket` and `summarise` on all 16 handoffs and six final snapshots.
+There were 357 messages. No whole conversation matched the 148 archived
+tickets under `results/**/tickets`, but 309 individual messages matched
+archived wording exactly. The 24 messages in the short cases had no matches.
+
+| Measure | PR #40 | Candidate |
+| --- | ---: | ---: |
+| Entire ticket correct at every checkpoint | 3/6 | 2/6 |
+| Final matched / extra / missed promises | 31 / 3 / 0 | 31 / 4 / 0 |
+| Final deadline matches, including absent deadlines | 31/31 | 31/31 |
+| Final exact states | 30/31 | 30/31 |
+| Final correct / extra / missed breach alerts | 10 / 1 / 0 | 10 / 1 / 0 |
+| Exact states across all checkpoints | 74/76 | 74/76 |
+| Destructive false closes | 0 | 0 |
+| Unread messages / failed runs | 0 / 0 | 0 / 0 |
+
+All four candidate extras split an internal step from a customer update.
+They came from ticket suffix and message pairs 0000/17, 0001/55, 0003/8 and
+0004/48. The warehouse check and reply in 0000 both acquired the Friday
+deadline and caused a duplicate breach alert. The other three splits also
+occurred on PR #40. The scorer pairs by speaker side and source message,
+preferring matching deadlines. It does not settle which action label is best.
+
+For diagnosis only, removing just the unmatched extras from each candidate
+snapshot after matching against the labels and rescoring yields 5/6 fully
+correct tickets. This uses the answer key. The measured result remains 2/6.
+The residual error was one rejected screenshot confirmation at 0000/32,
+counted at two checkpoints. As in P4, the reader used the action wording
+instead of quoting the promise exactly. PR #40 rejected a receipt photo
+confirmation on 0001/23 for the same reason. Prioritize separating internal
+steps from distinct deliverables and preserving the original target wording.
+These samples are too small to infer an overall change in reliability.
+
+### Six original handoff conversations
+
+After seeing the generated results, we added six synthetic conversations to
+probe the same issues with fresh wording. No line among the 36 matched the
+archive or either earlier sample. We kept both code versions frozen and
+specified expected outcomes before running the new cases.
+
+In the case file, rows give the ID, speakers, messages and expected state.
+Speakers a and b are agents and c is the customer. Use the same start time
+and spacing as the short cases. Change assignee from a to b 30 seconds after
+message four. Compare the card after all handoff checks and again after
+message six. Both must match the expected states and January dates in
+promise order. Progress and disputes are evidence on an open obligation.
+
+| Case | PR #40 at handoff / end | Candidate at handoff / end |
+| --- | --- | --- |
+| H1 non-receipt | Fail / fail | Pass / pass |
+| H2 preparation, upload, confirmation | Fail / fail | Interrupted, pass / pass on retry |
+| H3 dependent deadline | Fail / fail | Pass / pass |
+| H4 check with manager and quote fee | Fail / fail | Fail / fail |
+| H5 two annexes | Pass / fail | Pass / pass |
+| H6 denial followed by receipt | Fail / pass | Pass / pass |
+
+PR #40 passed 0/6 on this deliberately targeted set. The candidate passed
+4/6 on first attempt and 5/6 after resuming H2 from cache following a provider
+disconnect. Both versions split H4 into two obligations. The agent supplied
+the requested fee of 840 rubles, but the competing targets blocked closure.
+This is a user-visible consequence of over-splitting even without an alert.
+
+Ledger spend for both versions across the three evaluations was about
+$0.080 including the retry. Counts exclude earlier development probes.
+
 ## Promise evidence and compound actions
 
 Development checks on synthetic tickets, compared with merged main `b596fb4`.
