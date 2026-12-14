@@ -118,9 +118,32 @@ def _at_deadline(g, result, trace):
     return {"breached": 1, "caught_at_due": int(caught)}
 
 
+def _word_blocks(trace):
+    """Deduplicate retries by the actual proof message, including historical checks."""
+    if not trace or "card" not in trace[-1]:
+        return set()
+    card = decode_card(trace[-1]["card"])
+    blocked = set()
+    for frame in trace:
+        for rejection in frame.get("rejections", ()):
+            if rejection["reason"] not in ("not_about_target", "ambiguous_target"):
+                continue
+            p = rejection["proposal"]
+            if (p["type"] != "ResolveCommitment" or p.get("partial") or p.get("disputed")
+                    or (p.get("verification") or {}).get("verdict") != "yes"):
+                continue
+            target = card.commitment(p["commitment_id"])
+            if target:
+                proof = p.get("evidence_id") or frame["event_id"]
+                blocked.add((target.source.seq, target.owner.side, proof))
+    return blocked
+
+
 def compare(case, label, snapshot, trace=()):
     """Use synthetic anchor matching, then grade only evidence-backed fields."""
-    ids = {m["id"]: seq for seq, m in source_messages(case, to_ticket(case)).items()}
+    ticket = to_ticket(case)
+    ids = {m["id"]: seq for seq, m in source_messages(case, ticket).items()}
+    blocked = _word_blocks(trace)
     excluded = {
         ids[item["evidence"][0]["message_id"]]
         for item in label["ambiguous"]
@@ -220,12 +243,16 @@ def compare(case, label, snapshot, trace=()):
         counts[f"{expected} → {p.status}"] += 1
         if p.status == expected:
             counts["status_right"] += 1
+            if p.status == PromiseStatus.FULFILLED and p.closed_seq in source:
+                counts["fulfilled_with_evidence"] += 1
             if p.status != PromiseStatus.OPEN and p.closed_seq not in source:
                 error("wrong_or_missing_closing_evidence", g.seq, p.closed_seq, *source)
         elif p.status == PromiseStatus.FULFILLED:
             error("unsupported_fulfillment", g.seq, p.closed_seq, *source)
         elif expected == PromiseStatus.FULFILLED:
             error("missed_fulfillment", g.seq, *source)
+            if any((*anchor, ticket.events[seq - 1].id) in blocked for seq in source):
+                error("verified_proof_blocked_by_words", g.seq, *source)
         else:
             error("wrong_commitment_state", g.seq, p.closed_seq, *source)
     return Counts(len(pairs), len(extra), len(missing)), counts, errors

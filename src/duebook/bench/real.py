@@ -16,13 +16,14 @@ from zoneinfo import ZoneInfo
 from ..extract.client import DEFAULT_MODEL, openrouter_fields, settings_for
 from ..extract.cost import PRICES, Usage
 from ..temporal import WorkCalendar
+from .evidence import EvidenceReview
 from .experiment import make_methods, run_all, run_of, saved
 from .meter import Ledger
 from .methods import Recorded
 from .real_labels import compare, index_labels, reviewed, validate
 from .real_mendeley import prepare as prepare_mendeley
 from .real_sources import read, read_frozen, source_messages, to_ticket, write
-from .result import checkpoints
+from .result import checkpoints, snapshot_of
 from .score import Counts
 
 ROUTE = "OpenRouter / DeepInfra FP8 / " + DEFAULT_MODEL
@@ -125,20 +126,7 @@ def offline(bundle, labels, bundle_sha, out):
                 "empty_proposal_anchor_counts": anchors})
 
 
-def live(bundle, labels_path, bundle_sha, approval, max_usd, out):
-    projection = estimate(bundle)
-    labels, labels_sha = read_frozen(labels_path)
-    preflight(bundle_sha, labels_sha, approval, projection, max_usd)
-    reviewed(bundle, labels, bundle_sha)
-    if not os.environ.get("DUEBOOK_OPENROUTER_API_KEY"):
-        raise ValueError("live evaluation requires DUEBOOK_OPENROUTER_API_KEY")
-    journal = out.with_suffix(".journal.jsonl")
-    if out.exists():
-        raise ValueError(f"result already exists at {out}")
-    out.parent.mkdir(parents=True, exist_ok=True)
-    # An interrupted run keeps its partial journal. Reusing its name would reset the spend ledger.
-    journal.touch(exist_ok=False, mode=0o600)
-    ledger = Ledger(max_usd, PRICES[DEFAULT_MODEL])
+def private_method(ledger):
     method = reference_method(ledger)
     for field in ("model", "escalation", "verifier", "reconciler"):
         client = getattr(method, field)
@@ -158,11 +146,44 @@ def live(bundle, labels_path, bundle_sha, approval, max_usd, out):
                 },
             ),
         )
+    return method
+
+
+def live(bundle, labels_path, bundle_sha, approval, max_usd, out, baseline=None):
+    projection = estimate(bundle)
+    labels, labels_sha = read_frozen(labels_path)
+    preflight(bundle_sha, labels_sha, approval, projection, max_usd)
+    reviewed(bundle, labels, bundle_sha)
+    metadata = {}
+    if baseline:
+        record, sha = read_frozen(baseline)
+        if (approval.get("shadow_of") != sha or record["bundle_sha256"] != bundle_sha
+                or record["labels_sha256"] != labels_sha or record["route"] != ROUTE):
+            raise ValueError("unapproved shadow source")
+        frozen = {r["ticket"]: run_of(r) for r in record["runs"]}
+        if len(frozen) != len(record["runs"]) or set(frozen) != {c["id"] for c in bundle["cases"]}:
+            raise ValueError("incomplete shadow source")
+        metadata = {"shadow_of": sha}
+    elif approval.get("shadow_of"):
+        raise ValueError("approval covers shadow reviews only")
+    if not os.environ.get("DUEBOOK_OPENROUTER_API_KEY"):
+        raise ValueError("live evaluation requires DUEBOOK_OPENROUTER_API_KEY")
+    journal = out.with_suffix(".journal.jsonl")
+    if out.exists():
+        raise ValueError(f"result already exists at {out}")
+    out.parent.mkdir(parents=True, exist_ok=True)
+    # An interrupted run keeps its partial journal. Reusing its name would reset the spend ledger.
+    journal.touch(exist_ok=False, mode=0o600)
+    ledger = Ledger(max_usd, PRICES[DEFAULT_MODEL])
+    method = private_method(ledger)
+    if baseline:
+        method = EvidenceReview(method, frozen)
     started = time.perf_counter()
     runs = run_all([method], [to_ticket(c) for c in bundle["cases"]], 1, journal=journal)
     write(
         out,
         {
+            **metadata,
             "bundle_sha256": bundle_sha,
             "labels_sha256": labels_sha,
             "route": ROUTE,
@@ -187,7 +208,73 @@ def score_row(ticket, score, fields):
     )
 
 
-def report(bundle, labels, record):
+def _shadow_report(bundle, labels, record, baseline):
+    original, sha = read_frozen(baseline)
+    if (record["shadow_of"] != sha or record["route"] != ROUTE
+            or any(original[k] != record[k] for k in ("bundle_sha256", "labels_sha256", "route"))):
+        raise ValueError("wrong shadow source")
+    paired = {r["ticket"]: run_of(r) for r in record["runs"]}
+    if len(paired) != len(record["runs"]) or set(paired) != set(labels):
+        raise ValueError("incomplete paired comparison")
+    baseline_runs = {r["ticket"]: run_of(r) for r in original["runs"]}
+    scores = defaultdict(Counter)
+    links, stages = Counter(), Counter()
+    for case in bundle["cases"]:
+        key = case["id"]
+        before, run = baseline_runs[key], paired[key]
+        if before.failure or run.failure or run.method != EvidenceReview.name:
+            raise ValueError(f"failed or invalid paired run for {key}")
+        linked = tuple(map(snapshot_of, run.detail["linked"]))
+        for name, snaps in (("Frozen", before.snapshots), ("Checkpoint", run.snapshots),
+                            ("With request", linked)):
+            if tuple(s.checkpoint for s in snaps) != checkpoints(to_ticket(case)):
+                raise ValueError(f"wrong checkpoints for {key}")
+            score, counts, errors = compare(case, labels[key], snaps[-1])
+            scores[name].update(counts)
+            scores[name].update(kind for kind, _ in errors)
+            scores[name].update(missed=score.fn, extra=score.fp)
+        links.update(x["result"] for x in run.detail["links"].values())
+        for row in run.detail["reviews"]:
+            if row.get("skip") or row.get("reused"):
+                stages[row.get("skip", "reused")] += 1
+                continue
+            for arm in ("timing", "linked"):
+                step = row[arm]
+                if step["result"] == "failed" or step["verification"] == "failed":
+                    stage = "model failure"
+                elif not step["proposals"]:
+                    stage = "no proposal" if step["result"] == "open" else "invalid response"
+                else:
+                    stage = next(iter(step["refused"]), "admitted")
+                stages[f"{arm} / {stage}"] += 1
+    table = [
+        f"| {name} | {m['missed']} / {m['extra']} | {m['status_right']} / {m['status_judged']} "
+        f"| {m['fulfilled_with_evidence']} | {m['unsupported_fulfillment']} "
+        f"| {m['wrong_or_missing_closing_evidence']} | {m['breach_alerts']} |"
+        for name, m in scores.items()
+    ]
+    return report(bundle, labels, original) + "\n".join([
+        "", "## Paired shadow review", "",
+        "Only checkpoint outcomes can change. Deadline results above use the frozen trace.",
+        "Final states exclude ambiguous, unmatched and unknown outcomes. "
+        "Check the cited message separately even when a state agrees.", "",
+        "| Arm | Missed / extra openings | Correct states | Right fulfillment and source "
+        "| Unsupported fulfillments | Wrong evidence | Final breaches |",
+        "| --- | ---: | ---: | ---: | ---: | ---: | ---: |", *table, "",
+        f"Incremental cost ${record['spend_usd']:.5f} in {record['wall_seconds']:.1f} seconds "
+        f"for {len(paired)} tickets. A missing link reuses the checkpoint decision.",
+        f"Maximum additional spend per ticket was "
+        f"${max(r.usage.usd() or 0 for r in paired.values()):.5f}.", "",
+        "| Link or review stage | Count |", "| --- | ---: |",
+        *(f"| {k} | {v} |" for k, v in sorted((links + stages).items())), "",
+    ])
+
+
+def report(bundle, labels, record, baseline=None):
+    if "shadow_of" in record:
+        if baseline is None:
+            raise ValueError("provide --shadow-of with the frozen source")
+        return _shadow_report(bundle, labels, record, baseline)
     cases = {case["id"]: case for case in bundle["cases"]}
     runs = {run["ticket"]: run for run in record["runs"]}
     if set(runs) != set(cases) or len(runs) != len(record["runs"]) or record["route"] != ROUTE:
@@ -298,6 +385,8 @@ def main(argv: Sequence[str]) -> None:
         if command == "report":
             sub.add_argument("--run", required=True, type=Path)
             sub.add_argument("--reviewed-labels", type=Path)
+        if command in ("run", "report"):
+            sub.add_argument("--shadow-of", type=Path)
         if command == "run":
             sub.add_argument("--approval", required=True, type=Path)
             sub.add_argument("--max-usd", required=True, type=float)
@@ -320,20 +409,22 @@ def main(argv: Sequence[str]) -> None:
         elif args.cmd == "offline":
             offline(bundle, read(args.labels), bundle_sha, args.out)
         elif args.cmd == "run":
-            live(bundle, args.labels, bundle_sha, read(args.approval), args.max_usd, args.out)
+            live(bundle, args.labels, bundle_sha, read(args.approval), args.max_usd, args.out,
+                 args.shadow_of)
         else:
             record = read(args.run)
             label_data, labels_sha = read_frozen(args.labels)
             if record["bundle_sha256"] != bundle_sha or record["labels_sha256"] != labels_sha:
                 raise ValueError("results were produced against a different bundle or labels")
-            formatted = report(bundle, reviewed(bundle, label_data, bundle_sha), record)
+            formatted = report(bundle, reviewed(bundle, label_data, bundle_sha), record,
+                               args.shadow_of)
             if args.reviewed_labels:
                 sheet, sha = read_frozen(args.reviewed_labels)
                 labels = reviewed(bundle, sheet, bundle_sha)
                 if any(t["review"] != "complete" for t in labels.values()):
                     raise ValueError("the second label sheet requires completed human review")
                 formatted += (f"\n## Offline rescore against reviewed labels `{sha}`\n\n"
-                              + report(bundle, labels, record))
+                              + report(bundle, labels, record, args.shadow_of))
             with args.out.open("x", encoding="utf-8") as stream:
                 stream.write(formatted)
     except (ValueError, KeyError, OSError) as error:

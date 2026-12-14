@@ -131,9 +131,11 @@ METHODS = ("event_memory", "full_context", "rolling_summary", "mem0", "graphiti"
 #: or None for no verifier).
 EVENT_MEMORY = {"event_memory": ("off", DEFAULT_VERIFIER_REASONING),
                 "event_memory_reasoning": ("low", None)}  # fmt: skip
-#: The event memory's own proposals folded again under other rules: verdicts
-#: ignored, and the guards off as well.
+#: Isolate subject overlap and rival checks without disabling literal targets or vetoes.
 REFOLDS = {"event_memory_no_verifier": Guards(verifier=False),
+           "without_overlap": Guards(relevance=False),
+           "without_rivals": Guards(ambiguity=False),
+           "without_both": Guards(relevance=False, ambiguity=False),
            "event_memory_unguarded": UNGUARDED}  # fmt: skip
 
 

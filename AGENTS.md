@@ -50,7 +50,9 @@ promise's state is reconciled before it is acted on, in
 own message closes a promise, in
 [decision 0008](docs/decisions/0008-delivered-in-the-message.md); when one
 debtor report can support two separate claims, in
-[decision 0009](docs/decisions/0009-joint-claims.md).
+[decision 0009](docs/decisions/0009-joint-claims.md). The benchmark-only
+comparison of review timing and earlier request evidence is covered by
+[decision 0011](docs/decisions/0011-promise-evidence.md).
 
 If a task cannot be done well within these rules, do not change them. Do the
 part that fits, and write the proposed change as a decision record in

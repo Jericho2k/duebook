@@ -1,6 +1,6 @@
 # Review each promise against its original request and later evidence
 
-Status **Proposed**. No change to production behavior.
+Status **Accepted by the owner** in chat on 2026-12-14 for shadow evaluation only.
 
 ## Context
 
@@ -25,7 +25,7 @@ the question immediately precedes the answer.
 3. Keep the existing reader and test a review of each changed promise
    against its sources at the point where its state matters.
 
-## Proposal
+## Decision
 
 Test option 3 in the existing benchmark, in shadow mode. Freeze the
 ordinary reader's proposals. At each evaluation checkpoint consider

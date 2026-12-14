@@ -164,3 +164,39 @@ python -m duebook.bench.experiment real offline "$p/bundle.json" \
 python -m duebook.bench.experiment real report "$p/bundle.json" \
   --labels "$p/annotations-draft.json" --run "$p/run-01.json" --out "$tmp/report.md"
 ```
+
+## Shadow reviews under decision 0011
+
+Use the existing runner with a completed, current-rule result that contains
+the event trace. Keep the bundle, original annotations and frozen run
+unchanged. A live comparison requires a separate approval for its scope
+and budget. Include the SHA-256 of the baseline file as `shadow_of` in
+that approval, in addition to the usual bundle and annotation hashes.
+Keep the input files, journal, approval and results private.
+
+```sh
+python -m duebook.bench.experiment real run "$p/bundle.json" \
+  --labels "$p/labels.json" --shadow-of "$p/frozen.json" \
+  --approval "$p/shadow-approval.json" --max-usd "$cap" --out "$p/shadow.json"
+python -m duebook.bench.experiment real report "$p/bundle.json" \
+  --labels "$p/labels.json" --shadow-of "$p/frozen.json" \
+  --run "$p/shadow.json" --out "$p/shadow.md"
+```
+
+Only the first command calls a model. The same optional
+`--reviewed-labels` sheet can rescore the comparison offline. Each
+checkpoint starts from the original card. Independently review unresolved
+company promises with later public evidence. Keep the same rivals for
+each decision. Reuse an unchanged evidence window. A link is computed
+on demand from the opening action and earlier public customer turns only.
+A missing or invalid link reuses the ordinary review. The cited request
+is outside the messages eligible as proof. Validation establishes a
+literal source. The model still has to identify the right request.
+
+The original card trace measures deadlines. Checkpoint changes do not
+rewrite earlier alerts. Inspect the proposal and verdict in each review
+alongside its refusal reason. The word audit on the original trace counts
+a single matched obligation once if a positive full resolution on a
+labelled proof message failed the overlap or rival check. It excludes
+progress, disputes, uncertain verdicts and shared openings. Matching the
+source message does not establish that the quoted passage is sufficient.

@@ -14,6 +14,7 @@ from duebook.bench.real_labels import DRAFT_ANNOTATOR, compare, reviewed, valida
 from duebook.bench.real_sources import digest, instant, read, to_ticket, write
 from duebook.bench.result import Promise, PromiseStatus, Snapshot, checkpoints, from_card
 from duebook.events import Side
+from duebook.extract.client import Completion
 from duebook.proposals import MakeCommitment, ResolveCommitment
 from duebook.reducer import RULES, replay
 from duebook.store.codec import encode
@@ -300,3 +301,169 @@ def test_zero_call_replay_records_each_event_without_changing_v1_checkpoints(tmp
     assert decode_card(trace[-1]["card"]) == replay(
         ticket.ticket_id, [(event, ()) for event in ticket.events]
     )
+
+
+def _shadow_case():
+    conversation = case()
+    first, second = conversation["messages"]
+    first["text"] = "Where is the jade kiln?"
+    second["text"] = "I'll tell you the kiln location."
+    conversation["messages"].extend([
+        first | {"id": "3", "text": "My next question.", "at": "2017-11-03T00:00:00Z"},
+        second | {"id": "4", "text": "The kiln is in Bremen.", "at": "2017-11-04T00:00:00Z"},
+    ])
+    conversation["changes"] = [
+        {"id": "a", "kind": "assignee", "previous": "2", "current": "5",
+         "at": "2017-11-02T00:30:00Z"}
+    ]
+    return conversation
+
+
+def _shadow_ticket():
+    ticket = to_ticket(_shadow_case())
+    p = MakeCommitment(Party.COMPANY, "supply kiln location", ticket.events[1].text)
+    recorded = {ticket.ticket_id: real.Recorded(((), (p,), (), (), ()))}
+    base = real.reference_method(real.Ledger(0), recorded=recorded).run(ticket)
+    return ticket, base
+
+
+class _Reviewer:
+    def __init__(self, link, proof="mendeley:4", verdict="yes"):
+        self.link, self.proof, self.verdict = link, proof, verdict
+        self.calls = []
+
+    def complete_json(self, messages, schema, name="output"):
+        prompt = messages[-1]["content"]
+        self.calls.append((name, prompt))
+        if name == "request_link":
+            data = self.link
+        elif name == "verdict":
+            data = {"verdict": self.verdict, "evidence_quote": "The kiln is in Bremen.",
+                    "delivery_quote": "The kiln is in Bremen."}
+        elif "Earlier customer request" in prompt:
+            data = {"result": "kept", "id": self.proof, "quote": "The kiln is in Bremen.",
+                    "target_quote": "I'll tell you the kiln location.", "context_quote": ""}
+        else:
+            data = {"result": "open"}
+        return Completion(data, real.Usage(calls=1, reported_usd=0.001), provider="mock")
+
+
+LINK = {"result": "unique", "id": "mendeley:1", "quote": "jade kiln"}
+
+
+def _observe(ticket, base, reviewer):
+    method = real.private_method(real.Ledger(0.1))
+    method.verifier = method.reconciler = reviewer
+    return real.EvidenceReview(method, {ticket.ticket_id: base}).run(ticket)
+
+
+def test_request_is_chosen_only_from_opening_prefix_and_never_changes_the_frozen_card():
+    ticket, base = _shadow_ticket()
+    reviewer = _Reviewer(LINK)
+    run = _observe(ticket, base, reviewer)
+    assert run.snapshots == base.snapshots
+    assert run.detail["reviews"][0]["skip"] == "no_evidence"
+    assert run.detail["linked"][0] == base.snapshots[0]
+    assert run.detail["linked"][1].promises[0].status == "fulfilled"
+    assert run.usage.calls == 4
+    assert json.loads(reviewer.calls[0][1])["earlier"] == {"mendeley:1": "Where is the jade kiln?"}
+    assert "jade kiln" not in reviewer.calls[1][1]
+    assert all("jade kiln" in text for _, text in reviewer.calls[2:])
+
+
+@pytest.mark.parametrize("link", [
+    LINK | {"quote": "invented"}, LINK | {"id": "mendeley:3", "quote": "My next question."},
+    LINK | {"result": "unknown"}, LINK | {"id": "another-ticket:1"},
+])
+def test_untrusted_or_ambiguous_request_reuses_the_unlinked_verdict(link):
+    ticket, base = _shadow_ticket()
+    run = _observe(ticket, base, _Reviewer(link))
+    assert tuple(run.detail["linked"]) == base.snapshots
+    assert run.usage.calls == 2
+
+
+def test_a_private_request_is_not_sent_to_the_linker():
+    ticket, base = _shadow_ticket()
+    first, *others = ticket.events
+    ticket = replace(ticket, events=(replace(first, public=False), *others))
+    reviewer = _Reviewer(LINK)
+    run = _observe(ticket, base, reviewer)
+    assert run.usage.calls == 1
+    assert "jade kiln" not in reviewer.calls[0][1]
+
+
+@pytest.mark.parametrize(("proof", "verdict", "reason"), [
+    ("mendeley:1", "yes", "ungrounded"), ("mendeley:4", "no", "verifier_rejected"),
+])
+def test_linked_review_still_requires_later_proof_and_respects_veto(proof, verdict, reason):
+    ticket, base = _shadow_ticket()
+    run = _observe(ticket, base, _Reviewer(LINK, proof, verdict))
+    last = run.detail["reviews"][-1]
+    assert last["linked"]["refused"] == [reason]
+    assert run.detail["linked"][-1].promises[0].status == "open"
+
+
+def test_shadow_approval_is_bound_to_the_exact_frozen_run(tmp_path):
+    bundle = {"cases": [case()]}
+    labels = real.annotation_sheet(bundle, "b")
+    labels["tickets"][0]["annotator"] = DRAFT_ANNOTATOR
+    path, source, out = (tmp_path / name for name in ("labels", "source", "out"))
+    write(path, labels)
+    write(source, {})
+    approval = {"bundle_sha256": "b", "labels_sha256": digest(path), "route": real.ROUTE,
+                "external_inference": True, "approved_by": "test", "max_usd": 1,
+                "rights_and_provider_basis": "test", "estimate": real.estimate(bundle),
+                "shadow_of": "different"}
+    with pytest.raises(ValueError, match="unapproved shadow source"):
+        real.live(bundle, path, "b", approval, 1, out, source)
+    with pytest.raises(ValueError, match="covers shadow reviews only"):
+        real.live(bundle, path, "b", approval, 1, out)
+    assert not out.exists()
+
+
+def test_word_audit_counts_a_verified_labelled_reply_once_even_on_repeated_checks():
+    ticket, base = _shadow_ticket()
+    conversation = _shadow_case()
+    promise = {"id": "a", "action": "location", "owner_side": "company",
+               "opening": [{"message_id": "2"}], "deadline": {"kind": "absent", "at": None},
+               "fulfillment": {"state": "fulfilled", "evidence": [{"message_id": "4"}]}}
+    label = {"commitments": [promise], "ambiguous": []}
+    frame = base.detail["event_trace"][-1]
+    proposal = {"type": "ResolveCommitment", "commitment_id": "mendeley:2#0",
+                "verification": {"verdict": "yes"}, "evidence_id": ticket.events[-1].id}
+    rejection = {"reason": "not_about_target", "proposal": proposal}
+    trace = [frame | {"event_id": "check", "rejections": [rejection, rejection]}]
+
+    def count():
+        _, _, errors = compare(conversation, label, base.snapshots[-1], trace)
+        return sum(k == "verified_proof_blocked_by_words" for k, _ in errors)
+
+    assert count() == 1
+    proposal["partial"] = True
+    assert count() == 0
+    proposal.update(partial=False, evidence_id="other")
+    assert count() == 0
+
+
+def test_shadow_report_checks_frozen_source_and_counts_matching_proof_separately(tmp_path):
+    ticket, base = _shadow_ticket()
+    run = _observe(ticket, base, _Reviewer(LINK))
+    bundle = {"cases": [_shadow_case()]}
+    labels = {"M1": {"review": "pending", "commitments": [
+        {"id": "a", "action": "location", "owner_side": "company",
+         "opening": [{"message_id": "2"}], "deadline": {"kind": "absent", "at": None},
+         "fulfillment": {"state": "fulfilled", "evidence": [{"message_id": "4"}]}}
+    ], "ambiguous": []}}
+    source = tmp_path / "source.json"
+    shared = {"route": real.ROUTE, "bundle_sha256": "a", "labels_sha256": "b",
+              "spend_usd": 0.004, "wall_seconds": 1}
+    write(source, shared | {"runs": [real.saved(base)]})
+    record = shared | {"runs": [real.saved(run)], "shadow_of": digest(source)}
+    text = real.report(bundle, labels, record, source)
+    assert "| Checkpoint | 0 / 0 | 0 / 1 | 0 |" in text
+    assert "| With request | 0 / 0 | 1 / 1 | 1 |" in text
+    labels["M1"]["commitments"][0]["fulfillment"]["evidence"][0]["message_id"] = "3"
+    assert "| With request | 0 / 0 | 1 / 1 | 0 |" in real.report(bundle, labels, record, source)
+    record["shadow_of"] = "other"
+    with pytest.raises(ValueError, match="wrong shadow source"):
+        real.report(bundle, labels, record, source)
