@@ -80,6 +80,7 @@ from .closing import (
     restates,
     same_pickup,
     shares_name,
+    still_blocked,
     vouches,
 )
 from .events import (
@@ -160,7 +161,7 @@ GUARDED = frozenset({Reason.TARGET_MISMATCH, Reason.NOT_ABOUT_TARGET, Reason.AMB
 #: close may not name another thing; 4 promise identity (decision 0003);
 #: 5 identifier slots hold a set (decision 0005); 6 an unconfirmed claim is checked, and a
 #: confirmation aimed at something that is not an open promise is suggested (decision 0006).
-RULES = 12
+RULES = 13
 
 
 @dataclass(frozen=True, slots=True)
@@ -715,8 +716,12 @@ def _record_update(card: Card, event: MessagePosted, c: Commitment | None,
     # A short denial can leave its object in the verifier's longer literal evidence.
     negative_result = (
         guards.rules >= 12 and p.disputed and event.public
-        and nothing_received(event.text) and nothing_received(p.quote)
-        and nothing_received(evidence, _wording(c))
+        and (
+            (nothing_received(event.text) and nothing_received(p.quote)
+             and nothing_received(evidence, _wording(c)))
+            or (guards.rules >= 13 and still_blocked(event.text) and still_blocked(p.quote)
+                and still_blocked(evidence, _wording(c)))
+        )
     )
     said = (evidence,) if negative_result else (p.quote,)
     refused = _check_close(target, _rivals(card, c), said, p.target_quote, guards)

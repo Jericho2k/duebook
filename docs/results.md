@@ -1,5 +1,59 @@
 # Results: event memory against the baselines
 
+## Paired deliveries and continuing access failures (closing rules 13)
+
+### Known cases
+
+| 64 previous delivery cases | Merged #44 | Delivery changes | With denials |
+| --- | ---: | ---: | ---: |
+| Both checkpoints correct | 52/64 | 54/64 | 56/64 |
+| Promises found | 91/96 | 93/96 | 93/96 |
+| Correct final states | 85/96 | 87/96 | 89/96 |
+| Breaches correct / extra / missed | 56 / 1 / 4 | 58 / 1 / 2 | 60 / 1 / 0 |
+| Claim reviews correct / extra / missed | 16 / 3 / 2 | 16 / 3 / 2 | 16 / 1 / 2 |
+
+W09 and W11 each recovered a second item. Y03 retained the full verifier
+quote identifying the refund. Y10 identified a continuing block on the
+same resource after an unlock claim. These four tickets now pass. The
+other [case outcomes](review/delivery-outcomes.csv) stayed as in the
+receipt rerun, including the extra breach in X08.
+
+The other 222 tickets retained 163 correct and 25 extra breaches with
+zero missed. Across all 286 known tickets, only four breach notices were
+added and two reviews removed. Breach recall was 223/223 and precision
+was 223/249 (89.6%). Every extra breach from #44 remained.
+
+### New synthetic controls
+
+After freezing `0ed1437`, we labeled [24 bilingual tickets](review/delivery-controls.json)
+with 32 obligations. Eight cover pairs, eight denials and eight replies
+that should leave no breach. No complete message or four-token sequence
+in the 120 messages repeated within the set or matched the earlier
+screen, which now includes the 286 previous cases.
+
+| 24 new tickets | Merged #44 | First run | Revised rerun |
+| --- | ---: | ---: | ---: |
+| Both checkpoints correct | 16/24 | 20/24 | 24/24 |
+| Promises found | 29/32 | 31/32 | 32/32 |
+| Correct final states | 24/32 | 28/32 | 32/32 |
+| Breaches correct / extra / missed | 15 / 0 / 7 | 18 / 0 / 4 | 22 / 0 / 0 |
+| Claim reviews correct / extra / missed | 6 / 5 / 0 | 6 / 3 / 0 | 6 / 0 / 0 |
+
+Merged #44 missed the second item in V01, V04 and V08 and kept V12–V16
+in review. The first run fixed V01, V04, V13 and V14. In V04 the missing
+item had been delivered, so finding it did not add a breach. The revision
+addressed Russian coordination in V08, continuing lack of access in V12
+and V16, and a Russian noun ending in V15. The first run caught 18/22
+breaches (81.8%). The 22/22 rerun used cases that guided the changes.
+
+Use the 64-ticket procedure below with six workers. We ran the candidate
+first with an empty cache, then #44 (`dbf3322`) and the revision, reusing
+identical requests. The 24-case comparison cost $0.01672. No tickets failed
+and no messages went unread. The final code reproduced all 310 synthetic
+scores from cached responses and all final cards from stored proposals.
+The same author wrote the implementation and cases. These short tests
+focus on specific failure modes and cannot predict pilot performance.
+
 ## Separate deliveries and negative results (closing rules 12)
 
 ### Fresh comparison and receipt follow-up
@@ -51,8 +105,8 @@ requests. The three runs together cost $0.04600.
 
 The same author wrote the implementation and cases. This deliberately
 difficult mix differs from the earlier 150. Compare versions within each
-set. The [16 new public tickets](real-world.md#short-ticket-checks) have
-local scheduling checks only. Pilot breach recall remains unknown.
+set. At this stage the [16 public tickets](real-world.md#short-ticket-checks)
+had only been checked locally for scheduling.
 
 ### Regression results
 

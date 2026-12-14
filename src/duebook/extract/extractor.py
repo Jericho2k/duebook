@@ -145,15 +145,17 @@ def mark_useful(calls: tuple[ModelCall, ...], before: Card, outcome: Outcome, ev
             call.useful = card != outcome.card
 
 
+_ARTICLE = r"(?:the|a|an|your|our|one)"
 _DELIVERY_PAIR = re.compile(
-    r"\b(?P<verb>send|ship|post|email|forward|mail|upload|put up|deliver|dispatch)\s+"
-    r"(?:both )?(?:the|a|an|your|our) (?P<left>[a-z-]+) (?P<item>[a-z-]+)"
-    r" and (?P<second>(?:the|a|an|your|our) (?P<right>[a-z-]+) (?P=item))"
+    r"\b(?P<verb>send|ship|post|email|forward|mail|upload|put up|deliver|dispatch|bring)\s+"
+    rf"(?:both )?{_ARTICLE} (?P<left>[a-z-]+) (?P<item>[a-z-]+(?: [a-z-]+)?)"
+    rf"(?P<join> and | plus )(?P<second>{_ARTICLE} (?P<right>[a-z-]+) (?P=item))"
     r"(?P<tail>.*)", re.I,
 )
 _RU_DELIVERY_PAIR = re.compile(
-    r"\b(?P<verb>загруз|отправ|достав)(?:им|лю|ю) (?P<item>[а-яё-]+) (?P<left>[а-яё-]+)"
-    r" и (?P<second>(?P=item) (?P<right>[а-яё-]+))(?P<tail>.*)", re.I,
+    r"\b(?P<verb>загруз|отправ|достав)(?:им|лю|ю|ит) "
+    r"(?P<item>(?:(?:один|одну|одно) )?[а-яё-]+) (?P<left>[а-яё-]+)"
+    r"(?P<join> и | плюс )(?P<second>(?P=item) (?P<right>[а-яё-]+))(?P<tail>.*)", re.I,
 )
 
 
@@ -174,8 +176,8 @@ def _deliverables(proposals: list[Proposal], text: str) -> list[Proposal]:
     if tail and tail != p.due_quote:
         return proposals
     russian = pair.re is _RU_DELIVERY_PAIR
-    separator = " и " if russian else " and "
-    first = text[pair.start():pair.start("second")][:-len(separator)]
+    separator = pair["join"]
+    first = text[pair.start():pair.start("join")]
     second = pair["second"]
     verb = pair["verb"] + ("ить" if russian else "")
     action = f"{verb} {second}"
@@ -189,12 +191,18 @@ def _deliverables(proposals: list[Proposal], text: str) -> list[Proposal]:
     if p.quote not in text or text[pair.start():pair.end("second")] not in p.quote:
         return proposals
     left = (rf"{pair['item']} {pair['left']}" if russian else
-            rf"(?:both )?(?:the|a|an|your|our) {pair['left']} {pair['item']}")
+            rf"(?:both )?{_ARTICLE} {pair['left']} {pair['item']}")
     label = rf"{verb} {left}{separator}{re.escape(second)}"
-    if not re.fullmatch(label, p.action, re.I):
+    if re.fullmatch(label, p.action, re.I):
+        left_action = re.sub(r"\bboth ", "", p.action[:-len(separator + second)], flags=re.I)
+    elif (first.startswith(f"{verb} one ") and second.startswith("one ")
+          and re.fullmatch(r"(?:привезти|доставить|отправить) (одну|один|одно) ([а-яё-]+) "
+                           r"([а-яё-]+) и \1 (?!\2 )[а-яё-]+ \3", p.action, re.I)):
+        # A translated label can confirm the pair, but only the source identifies each item.
+        left_action = first
+    else:
         return proposals
     index = proposals.index(p)
-    left_action = re.sub(r"\bboth ", "", p.action[:-len(separator + second)], flags=re.I)
     return [*proposals[:index], replace(p, action=left_action, quote=first),
             replace(p, action=action, quote=second), *proposals[index + 1:]]
 

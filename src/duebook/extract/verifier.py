@@ -25,6 +25,7 @@ from ..closing import (
     overlap,
     quote_identifies,
     shares_name,
+    still_blocked,
     vouches,
 )
 from ..events import Event, MessagePosted, PromiseCheck, other_side
@@ -195,6 +196,13 @@ class Verifier:
                 "of this outcome, and copy the negation and object verbatim into evidence_quote. "
                 "For questions, other objects or unclear references answer no or unsure."
             )
+            if nothing_received(event.text) and not nothing_received(
+                proposal.quote, (target.source.quote, target.action)
+            ):
+                messages[0]["content"] += (
+                    " If the object is named in the preceding sentence, quote both sentences "
+                    "together. A denial by itself does not identify the item."
+                )
         schema = VERIFY_SCHEMA
         if (isinstance(proposal, ResolveCommitment) and not proposal.partial
                 and not proposal.disputed and event.public
@@ -362,7 +370,8 @@ class VerifyingReader:
                     if not target.resolution and quote != event.text.strip():
                         continue
                     if not (vouches(verdict, event.text) and quote in event.text
-                            and ((denies(quote) or nothing_received(quote)) if p.disputed
+                            and ((denies(quote) or nothing_received(quote) or still_blocked(quote))
+                                 if p.disputed
                                  else confirms_reply(quote))
                             and shares_name(quote, (target.source.quote,))):
                         continue
@@ -606,7 +615,7 @@ def _named_reply(
 ) -> ResolveCommitment | None:
     """Check a named receipt or denial even if the extractor omitted it."""
     owing = other_side(event)
-    disputed = denies(event.text) or nothing_received(event.text)
+    disputed = denies(event.text) or nothing_received(event.text) or still_blocked(event.text)
     if owing is None or "?" in event.text or not (disputed or confirms_reply(event.text)):
         return None
     matches = [c for c in card.commitments if c.unresolved and c.owner.side is owing

@@ -312,6 +312,15 @@ def _read_items(line, *items):
      "ship the cotton apron and the linen apron", ("ship your cotton apron", "the linen apron")),
     ("Завтра загрузим карту леса и карту озера.",
      "загрузить карту леса и карту озера", ("загрузим карту леса", "карту озера")),
+    ("Tomorrow we'll mail the east wing survey and the west wing survey.",
+     "mail the east wing survey and the west wing survey",
+     ("mail the east wing survey", "the west wing survey")),
+    ("Tomorrow we'll bring one green folder plus one blue folder.",
+     "привезти одну зелёную папку и одну синюю папку",
+     ("bring one green folder", "one blue folder")),
+    ("Завтра склад отправит одну упаковку мела плюс одну упаковку глины.",
+     "отправить одну упаковку мела плюс одну упаковку глины",
+     ("отправит одну упаковку мела", "одну упаковку глины")),
 ])
 def test_distinct_items_share_a_deadline_but_keep_their_literal_sources(line, action, objects):
     items = _read_items(line, (action, line))
@@ -339,11 +348,19 @@ def test_shared_verb_can_be_removed_only_from_the_matching_second_quote():
     "send the building pass and the same pass",
     "send the entry pass and the exit pass together in one envelope",
     "send the school pass and the theatre pass or a refund",
+    "bring one green folder plus one green folder",
+    "email the east wing survey and the west wing survey if approved",
 ])
 def test_uncertain_coordination_keeps_the_original_proposal(action):
     line = f"Tomorrow we'll {action}."
     (item,) = _read_items(line, (action, line))
     assert item.action == action and item.quote == line
+
+
+def test_a_translated_single_action_does_not_confirm_a_pair():
+    line = "Tomorrow we'll bring one green folder plus one blue folder."
+    (item,) = _read_items(line, ("привезти одну зелёную папку", line))
+    assert item.quote == line
 
 
 def test_events_without_text_cost_nothing():

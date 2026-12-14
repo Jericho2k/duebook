@@ -408,6 +408,48 @@ def test_unrelated_or_qualified_negative_results_cannot_turn_reviews_into_breach
     assert t.card.commitments[0].state is CommitmentState.CLAIMED
 
 
+def test_a_continuing_block_disputes_only_a_verified_unlock_under_new_rules(store):
+    from duebook.reducer import Guards
+
+    t = Ticket()
+    promise = "Разблокируем профиль"
+    t.say(IVAN, promise, MakeCommitment(Party.COMPANY, "разблокировать профиль", promise))
+    claim = "Профиль разблокирован"
+    t.say(IVAN, claim, ResolveCommitment("e1#0", claim, promise, YES))
+    for line in ("Другой профиль остался заблокирован", "Вчера профиль остался заблокирован",
+                 "Доступ остался заблокирован", "Профиль остался заблокирован?"):
+        t.say(ANNA, line, replace(DISPUTE, quote=line, target_quote=promise,
+                                  verification=Verification(Verdict.YES, line)))
+    before = t.card
+    assert before.commitments[0].state is CommitmentState.CLAIMED
+    line = "Перезашла, профиль остался заблокирован."
+    seq = before.last_seq + 1
+    event = replace(t.log[-1][0], id=f"e{seq}", seq=seq, text=line)
+    reader, judge = Mock(), Mock()
+    reader.extract_with_context.return_value = Extraction()
+    quote = "профиль остался заблокирован"
+    judge.complete_json.return_value = Completion({"verdict": "yes", "evidence_quote": quote},
+                                                  Usage())
+    ps = read_event(verifying_reader(reader, judge, CAL), before, event).proposals
+    assert apply(before, event, ps, CAL, guards=Guards(rules=12)).card.commitments[0].resolution
+    t.say(ANNA, line, *ps)
+    assert t.card.commitments[0].disputes[0].denial.quote == quote
+    persist(store, t)
+    assert store.replay(t.card.ticket_id) == t.card
+
+
+def test_a_blocked_profile_does_not_dispute_a_claim_to_export_it():
+    t = Ticket()
+    promise = "Экспортируем профиль"
+    t.say(IVAN, promise, MakeCommitment(Party.COMPANY, "экспортировать профиль", promise))
+    claim = "Профиль экспортирован"
+    t.say(IVAN, claim, ResolveCommitment("e1#0", claim, promise, YES))
+    line = "Профиль всё еще заблокирован."
+    t.say(ANNA, line, replace(DISPUTE, quote=line, target_quote=promise,
+                              verification=Verification(Verdict.YES, line)))
+    assert t.card.commitments[0].state is CommitmentState.CLAIMED
+
+
 def test_partial_work_is_recorded_once_across_message_and_handoff():
     from duebook.extract.schema import parse_output
 
