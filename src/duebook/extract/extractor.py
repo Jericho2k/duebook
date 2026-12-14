@@ -18,7 +18,7 @@ from typing import Protocol
 from ..card import Card
 from ..closing import denies
 from ..events import Event, MessagePosted, PromiseCheck
-from ..proposals import MakeCommitment, Proposal, Unreadable
+from ..proposals import MakeCommitment, MakeConditional, Proposal, Unreadable
 from ..reducer import Outcome, apply
 from ..slots import DEFAULT as DEFAULT_VOCABULARY
 from ..slots import Vocabulary
@@ -145,6 +145,23 @@ def mark_useful(calls: tuple[ModelCall, ...], before: Card, outcome: Outcome, ev
             call.useful = card != outcome.card
 
 
+_SILENCE = re.compile(
+    r"(?:we will (?:close|resolve) (?:this|the) (?:ticket|case) |"
+    r"(?:мы )?закроем (?:заявку|обращение)\s*,?\s*)"
+    r"(?P<condition>(?:if|in case) no (?:reply|response)(?: is)?(?: received)?"
+    r"(?: from (?:you|your side))?|если (?:вы не ответите|не будет ответа))[.!]?", re.I,
+)
+
+
+def _conditional_closure(p: Proposal, text: str) -> Proposal:
+    """Keep an explicit silence condition that the reader included in a firm quote."""
+    if (isinstance(p, MakeCommitment) and not p.due and not p.due_quote and not p.supersedes
+            and (match := _SILENCE.fullmatch(p.quote))
+            and re.search(re.escape(p.quote) + r"(?=\s*(?:$|[.!;,]))", text)):
+        return MakeConditional(p.owner, p.action, p.quote, match["condition"])
+    return p
+
+
 _ARTICLE = r"(?:the|a|an|your|our|one)"
 _DELIVERY_PAIR = re.compile(
     r"\b(?P<verb>send|ship|post|email|forward|mail|upload|put up|deliver|dispatch|bring)\s+"
@@ -234,6 +251,7 @@ class Extractor:
         proposals, malformed = parse_output(completion.data, aliases)
         if event.public and not malformed:
             proposals = _deliverables(proposals, event.text)
+            proposals = [_conditional_closure(p, event.text) for p in proposals]
         return Extraction(tuple(proposals), tuple(malformed), completion.usage, completion.retried)
 
     def _complete(self, messages: list[dict[str, str]]) -> Completion:

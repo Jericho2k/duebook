@@ -323,10 +323,12 @@ _REQUEST_OR_CONDITION = re.compile(
     r"\b(?:please|kindly|asked|could you|would you|let['’]?s|if|unless|in case|"
     r"если|при условии|прошу|пожалуйста|давайте)\b", re.I,
 )
-_FOLLOW_UP = re.compile(
-    r"\b(?:get back|back to you|reply|report back|respond|update you|provide .*?time|"
-    r"session|investigat\w*|deployment|вернусь|ответ\w*|сообщ\w*|провер\w*)\b", re.I,
+PROMISED_REPLY = re.compile(
+    r"\b(?:get back|back to you|reply|report back|respond|update you|let you know|"
+    r"tell you|provide [^.!?\n]*?time|вернусь|ответ\w*|сообщ\w*|скажу)\b", re.I,
 )
+_FOLLOW_UP = re.compile(r"\b(?:session|investigat\w*|deployment|провер\w*)\b", re.I)
+_APPOINTMENT = re.compile(r"\b(?:arranged|scheduled|agreed|договорились|назначен\w*)\b", re.I)
 _CASE_ACTION = re.compile(
     r"\b(?:clos(?:e|ing|ed)|reopen|cancel|resolv(?:e|ed|ing)|escalat\w*|training|"
     r"закро\w*|закры\w*|переоткро\w*|отмен\w*|эскал\w*)\b", re.I,
@@ -349,8 +351,29 @@ def _reading_checks(card: Card, event: MessagePosted) -> list[str]:
             "the whole offer quoted. A request for feedback after a firm promise does not "
             "make that promise conditional."
         )
-    if any(c.unresolved and not c.resolution and c.owner.side is event.author.side
-           and (_FOLLOW_UP.search(c.source.quote) or c.progress) for c in card.commitments):
+    if _APPOINTMENT.search(event.text):
+        checks.append(
+            "Separate arranging a visit from attending it. If the speaker confirms their "
+            "side will attend or perform work at an agreed future time, record that work "
+            "and its time. A proposed slot, a calendar fact or another party's appointment "
+            "alone is insufficient."
+        )
+    owed = [c for c in card.commitments if c.unresolved and not c.resolution
+            and c.owner.side is event.author.side]
+    reply = any(PROMISED_REPLY.search(c.source.quote) for c in owed)
+    if any(re.search(r"\b(?:provide|suggest|confirm) [^.!?\n]*?time\b", c.source.quote, re.I)
+           for c in owed):
+        checks.append(
+            "Offering a time can answer a promise to supply one. A tentative slot is "
+            "neither a new promise to provide a time nor a reschedule of that reply."
+        )
+    if owed and re.search(r"\b(?:deployed|installed|rolled out|установили)\b", event.text, re.I):
+        checks.append(
+            "A completed installation or deployment is resolved for the matching release "
+            "even if a separate issue remains. Use progress only if the promised deployment "
+            "itself is incomplete. Check the environment and version before linking."
+        )
+    if reply or any(_FOLLOW_UP.search(c.source.quote) or c.progress for c in owed):
         checks.append(
             "Compare this message with each outstanding outcome owed by the sender. A concrete "
             "answer, investigation finding or proposed time may itself deliver a promised "
@@ -360,13 +383,22 @@ def _reading_checks(card: Card, event: MessagePosted) -> list[str]:
             "specific work remaining on THAT action. Do not infer completion from plans, "
             "unrelated findings or another environment."
         )
+    if reply and PROMISED_REPLY.search(event.text):
+        checks.append(
+            "Compare the promised answer with open replies. For a restatement of the same "
+            "outcome, use its existing action label, quoting the current words. Keep the "
+            "internal investigation with the reply. Preserve new subjects, separate work "
+            "and changed dates. Never omit a repeated promise."
+        )
     if _CASE_ACTION.search(event.text):
         checks.append(
             "Read through the final sentence for future work, including administrative "
             "actions in passive voice. A commitment to close a case can follow a report "
             "that the issue is already fixed. Keep its own deadline. A completed action, "
             "a request for someone else to close, and a closure conditional on silence "
-            "are not firm new commitments."
+            "are not firm new commitments. Distinguish 'we will close because nobody "
+            "responded' (commitment, reason already true) from 'we will close if nobody "
+            "responds' (conditional) and 'consider this closed' (current status)."
         )
     if _TRAILING_DAY.search(event.text):
         checks.append(

@@ -66,6 +66,11 @@ PAGE = r"""<!doctype html>
         <input class="at" placeholder="2017-10-06T18:00:00Z"></label>
       <label>Deadline note <input class="deadline-note"></label>
       <div class="deadline"></div>
+      <label>Company outcome at the exact deadline
+        <select class="timing"></select></label>
+      <p>Quote evidence of delivery by the deadline or of outstanding work at or
+        after it. Leave unknown when the only evidence is silence or a late reply.</p>
+      <div class="proof"></div>
     </fieldset>
     <fieldset>
       <legend>Outcome</legend>
@@ -175,13 +180,18 @@ function entry(container, kind, value) {
     const at = field("at", value.deadline.at || "");
     const note = field("deadline-note", value.deadline.note || "");
     const dueEvidence = quotes("deadline", value.deadline.evidence);
+    const review = value.deadline.review;
+    const timing = field("timing", review?.result || "unknown", ["unknown", "met", "breached"]);
+    const proof = quotes("proof", review?.evidence || []);
     const state = field("state", value.fulfillment.state, data.states);
     const outcome = quotes("outcome", value.fulfillment.evidence);
     item.read = () => ({
       id: value.id, action: action(), owner_side: side(), owner_actor_id: actor() || null,
       opening: opening(),
       deadline: {kind: deadline(), at: deadline() === "exact" ? at() : null,
-                 evidence: dueEvidence(), ...(note() ? {note: note()} : {})},
+                 evidence: dueEvidence(), ...(note() ? {note: note()} : {}),
+                 ...(timing() === "unknown" ? {} :
+                   {review: {result: timing(), evidence: proof()}})},
       fulfillment: {state: state(), evidence: outcome()},
     });
   } else {

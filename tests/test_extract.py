@@ -143,6 +143,25 @@ def test_a_conditional_offer_and_its_outcome_are_read_into_their_own_proposals()
     ]  # fmt: skip
 
 
+@pytest.mark.parametrize(("line", "condition"), [
+    ("We will close this case if no response is received", "if no response is received"),
+    ("Закроем обращение, если вы не ответите", "если вы не ответите"),
+    ("We will resolve the ticket because no reply was received", None),
+    ("We will close the case if no reply by Friday", None),
+])
+def test_only_a_complete_silence_clause_can_repair_a_firm_closure(line, condition):
+    quote = line.removesuffix(" by Friday")
+    raw = output(commitments=[{"owner": "company", "action": "close case", "quote": quote,
+                               "due": NO_DUE, "due_quote": None}])
+    t = Ticket()
+    event = MessagePosted(id="e1", ticket_id="T-1", seq=1, at=t.now, author=IVAN, text=line)
+    (proposal,) = Extractor(FakeModel(raw), CAL).extract(t.card, event).proposals
+    if condition:
+        assert proposal == MakeConditional(Party.COMPANY, "close case", line, condition)
+    else:
+        assert isinstance(proposal, MakeCommitment)
+
+
 def test_handles_shown_to_the_model_map_back_to_real_ids():
     raw = output(resolved=[{"id": "c1", "quote": "готово"}, {"id": "C9", "quote": "готово"}])
     proposals, _ = parse_output(raw, {"C1": "e1#0"})

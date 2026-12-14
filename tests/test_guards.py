@@ -634,6 +634,60 @@ class Fixed:
         return Extraction(tuple(self.per_message.pop(0)), usage=Usage(1, 1000, 100, 0, 0.0001))
 
 
+def test_a_fact_only_read_can_still_deliver_a_promised_answer():
+    t = Ticket()
+    line = "I'll tell you the repair cost."
+    key = promise(t, line, line, "report repair cost")
+    answer = "The repair costs £42."
+    event = replace(message(t, answer), author=OLGA)
+    judge = StubJudge({"verdict": "yes", "evidence_quote": answer, "delivery_quote": answer})
+    fact = AssertFact("repair.cost", "£42", answer)
+    result = VerifyingReader(Fixed([fact]), Verifier(judge, CAL)).extract(t.card, event)
+    assert result.verifier_usage.calls == 1 and result.proposals[0] == fact
+    c = apply(t.card, event, result.proposals, CAL).card.commitment(key)
+    assert c.state is CommitmentState.FULFILLED and c.resolution.quote == answer
+
+
+@pytest.mark.parametrize("reply", [
+    {"verdict": "no", "evidence_quote": "Repair pending", "delivery_quote": "Repair pending"},
+    {"verdict": "yes", "evidence_quote": "Repair pending", "delivery_quote": ""},
+    {"verdict": "yes", "evidence_quote": "Repair £50", "delivery_quote": "Repair £50"},
+    ModelError("timeout"),
+])
+def test_an_unverified_answer_never_becomes_a_claim(reply):
+    t = Ticket()
+    line = "I'll tell you the repair cost."
+    promise(t, line, line, "report repair cost")
+    event = replace(message(t, "Repair pending"), author=IVAN)
+    result = VerifyingReader(Fixed([]), Verifier(StubJudge(reply))).extract(t.card, event)
+    assert not result.proposals and result.verifier_usage.calls == 1
+
+
+def test_private_replies_and_competing_promises_skip_the_answer_check():
+    t = Ticket()
+    line = "I'll tell you the repair cost."
+    promise(t, line, line, "report repair cost")
+    judge = StubJudge()
+    reader = VerifyingReader(Fixed([], []), Verifier(judge))
+    event = replace(message(t, "Repair costs £42"), author=IVAN)
+    assert not reader.extract(t.card, replace(event, public=False)).proposals
+    other = "I'll tell you the replacement cost."
+    promise(t, other, other, "report replacement cost")
+    assert not reader.extract(t.card, replace(event, seq=3)).proposals
+    assert not judge.asked
+
+
+def test_another_reference_cannot_satisfy_an_omitted_answer_even_with_verifier_yes():
+    t = Ticket()
+    line = "I'll report back on invoice 774."
+    promise(t, line, line, "report invoice status")
+    text = "Invoice 7740 has cleared."
+    judge = StubJudge({"verdict": "yes", "evidence_quote": text, "delivery_quote": text})
+    reader = VerifyingReader(Fixed([]), Verifier(judge))
+    result = reader.extract(t.card, replace(message(t, text), author=IVAN))
+    assert not result.proposals
+
+
 def test_only_proposals_that_would_close_an_open_promise_are_put_to_the_verifier():
     t = Ticket()
     refund, call = callback_and_refund(t)

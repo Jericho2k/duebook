@@ -2,17 +2,22 @@
 
 import json
 from dataclasses import replace
+from datetime import UTC
 
 import httpx
 import pytest
 
+from duebook import Card, Party, WorkCalendar, apply
 from duebook.bench import real
 from duebook.bench.experiment import make_methods
 from duebook.bench.real_labels import DRAFT_ANNOTATOR, compare, reviewed, validate
 from duebook.bench.real_sources import digest, instant, read, to_ticket, write
-from duebook.bench.result import Promise, PromiseStatus, Snapshot, checkpoints
+from duebook.bench.result import Promise, PromiseStatus, Snapshot, checkpoints, from_card
 from duebook.events import Side
+from duebook.proposals import MakeCommitment, ResolveCommitment
 from duebook.reducer import RULES, replay
+from duebook.store.codec import encode
+from duebook.temporal import DayRef
 from scripts.label import Labels
 
 
@@ -86,6 +91,41 @@ def test_shared_deadlines_need_review_and_cannot_hide_actual_alerts():
     _, metrics, _ = compare(conversation, label, Snapshot(cp, (promise,)))
     assert metrics["exact_shared"] == 2 and metrics["breach_alerts"] == 1
     assert metrics["exact_expected"] == metrics["breach_expected"] == 0
+
+
+@pytest.mark.parametrize(("result", "reported", "count"), [
+    ("met", "2017-11-02T03:00:00+00:00", "false_at_due"),
+    ("breached", "2017-11-03T02:00:00+00:00", "caught_at_due"),
+])
+def test_reviewed_deadline_uses_the_card_at_the_cutoff(result, reported, count):
+    case, label, cp, _ = overdue_case("repair")
+    text = "Repair complete." if result == "met" else "The repair was late."
+    case["messages"].append(case["messages"][0] | {"id": "3", "at": reported, "text": text})
+    proof = [{"message_id": "3", "quote": text}]
+    item = label["commitments"][0]
+    item["deadline"]["review"] = {"result": result, "evidence": proof}
+    item["fulfillment"] = {"state": "fulfilled", "evidence": proof}
+    label.update(review="complete", annotator="Reviewer")
+    validate(case, label)
+    first, second, third = to_ticket(case).events
+    card = apply(Card("M1"), first, ()).card
+    opening = MakeCommitment(Party.COMPANY, "repair", second.text, DayRef(0), "today")
+    due = apply(card, second, [opening], WorkCalendar(UTC)).card
+    # In the late case the alert has disappeared from the final card.
+    close = ResolveCommitment(due.commitments[0].id, text, "repair")
+    last = apply(due, third, [close] if result == "breached" else []).card
+    trace = [{"seq": 2, "at": second.at.isoformat(), "card": encode(due)},
+             {"seq": 3, "at": reported, "card": encode(last)}]
+    snapshot = from_card(last, replace(cp, seq=3))
+    _, metrics, _ = compare(case, label, snapshot, trace)
+    assert metrics[result] == metrics[count] == 1
+    assert metrics["breach_alerts"] == (result == "met")
+    assert compare(case, label, snapshot)[1]["unscorable"] == 1
+    label.update(review="pending", annotator=DRAFT_ANNOTATOR)
+    assert not compare(case, label, snapshot, trace)[1][result]
+    item["deadline"]["review"]["result"] = "met" if result == "breached" else "breached"
+    with pytest.raises(ValueError, match="wrong side"):
+        validate(case, label)
 
 
 def test_labeling_page_writes_the_validated_annotation_sheet(tmp_path):

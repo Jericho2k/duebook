@@ -6,6 +6,8 @@ from collections import Counter
 
 from ..card import Party
 from ..events import Side
+from ..lifecycle import NoticeKind, notices
+from ..store.codec import decode_card
 from .generate import Fate, GoldCommitment
 from .real_sources import instant, source_messages, to_ticket
 from .result import PromiseStatus
@@ -32,7 +34,8 @@ def reviewed(bundle, labels, bundle_sha):
     for case in bundle["cases"]:
         label = by_ticket[case["id"]]
         draft = label["review"] == "pending" and label["annotator"] == DRAFT_ANNOTATOR
-        if not draft and (label["review"] != "complete" or not label["annotator"].strip()):
+        if not draft and (label["review"] != "complete"
+                          or label["annotator"].strip() in ("", DRAFT_ANNOTATOR)):
             raise ValueError(f"unfinished human labels for {case['id']}")
         validate(case, label)
     return by_ticket
@@ -75,9 +78,20 @@ def validate(case, label):
             and not source
         ):
             raise ValueError(f"invalid deadline for {case['id']}")
-        if at:
-            instant(at)
+        cutoff = instant(at) if at else None
         evidence(source, first)
+        if review := deadline.get("review"):
+            proof = review["evidence"]
+            opened = instant(messages[c["opening"][0]["message_id"]][1]["at"])
+            if (kind != "exact" or c["owner_side"] != "company" or not proof
+                    or review["result"] not in ("met", "breached")
+                    or not opened < cutoff <= ticket.end):
+                raise ValueError(f"invalid deadline review for {case['id']}")
+            evidence(proof, first + 1)
+            times = [instant(messages[e["message_id"]][1]["at"]) for e in proof]
+            if (review["result"] == "breached" and max(times) < cutoff
+                    or review["result"] == "met" and min(times) > cutoff):
+                raise ValueError(f"deadline evidence on wrong side of cutoff for {case['id']}")
         state, source = c["fulfillment"]["state"], c["fulfillment"]["evidence"]
         if state not in STATES or state != "unknown" and not source:
             raise ValueError(f"invalid fulfillment for {case['id']}")
@@ -88,7 +102,23 @@ def validate(case, label):
         evidence(item["evidence"])
 
 
-def compare(case, label, snapshot):
+def _at_deadline(g, result, trace):
+    """Use only the prefix visible at the cutoff, even after a later confirmation."""
+    frame = next((f for f in reversed(trace) if instant(f["at"]) <= g.due_at), None)
+    if not frame or "card" not in frame or frame["seq"] < g.seq:
+        return {"unscorable": 1}
+    card = decode_card(frame["card"])
+    ids = {c.id for c in card.commitments if c.source.seq == g.seq
+           and c.owner.side is Side.COMPANY and not c.activated_by}
+    raised = [n for n in notices(card, g.due_at)
+              if n.kind is NoticeKind.BREACHED and n.commitment_id in ids]
+    if result == "met":
+        return {"met": 1, "false_at_due": int(bool(raised))}
+    caught = len(ids) == 1 and len(raised) == 1 and same_deadline(raised[0].due_at, g.due_at)
+    return {"breached": 1, "caught_at_due": int(caught)}
+
+
+def compare(case, label, snapshot, trace=()):
     """Use synthetic anchor matching, then grade only evidence-backed fields."""
     ids = {m["id"]: seq for seq, m in source_messages(case, to_ticket(case)).items()}
     excluded = {
@@ -127,6 +157,9 @@ def compare(case, label, snapshot):
             counts["exact_shared"] += 1
             continue
         counts["exact_expected"] += 1
+        review = labels[id(g)]["deadline"].get("review")
+        if review and label["review"] == "complete":
+            counts.update(_at_deadline(g, review["result"], trace))
         if (g.owner.side is Side.COMPANY and g.due_at <= snapshot.checkpoint.at
                 and labels[id(g)]["fulfillment"]["state"] == "open_observed"):
             overdue.add(g.seq)

@@ -1,5 +1,35 @@
 # Real-data evaluation
 
+## Independent review at the deadline
+
+Use the frozen masked bundle and a separate empty review file. Keep model
+outputs, scores and draft labels hidden from the reviewer. To start the
+local editor, run `python scripts/label.py "$p/bundle.json" "$p/independent-review.json"`.
+The editor starts blank if that file does not exist.
+
+For each exact company deadline, record the final outcome separately
+from what happened by the cutoff. Quote evidence of delivery by the
+deadline for **met** or evidence at or after the cutoff that work was
+still owed for **breached**. Leave **unknown** for silence, ambiguous
+deadlines and reports that arrived late without establishing when work
+was done. Review the obligation itself, including whether a closure
+sentence announced future work or described the current state.
+
+After review, compare the frozen and human labels without another model call.
+
+```sh
+python -m duebook.bench.experiment real report "$p/bundle.json" \
+  --labels "$p/labels.json" --run "$p/run.json" \
+  --reviewed-labels "$p/independent-review.json" --out "$p/rescored.md"
+```
+
+Only single-action openings with explicit, reviewed timing evidence count
+in this measure. The scorer reconstructs the notices from the last recorded
+card available at the cutoff. Missing promises count against detection.
+Missing traces are reported separately. An empty denominator establishes
+no rate. This measures the notice state at that instant, without testing
+delivery or catching earlier alerts that were subsequently withdrawn.
+
 ## Data search
 
 - TWCS support threads were too short for the long-ticket study. [Intake code in PR #28](https://github.com/Jericho2k/duebook/pull/28)

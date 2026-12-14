@@ -1,5 +1,34 @@
 # Results: event memory against the baselines
 
+## Checking for a missed answer
+
+We compared the [14 reference cases](review/referenced-replies.json)
+and the 330 preceding cases with `5927a8b`. The latter include the 20
+development cases below. We used the April format with the handoff after
+message three for the 14 new cases, six workers and a shared response
+cache. The candidate ran first on the new cases. New requests across
+both comparisons cost $0.01416. Every final card replayed from stored
+proposals. No messages went unread.
+
+| Synthetic conversations | Earlier version | With answer check |
+| --- | ---: | ---: |
+| Both checkpoints correct on the previous 330 | 298 | 299 |
+| Correct / extra / missed breaches on those 330 | 258 / 26 / 0 | 258 / 25 / 0 |
+| Both checkpoints correct on the 14 new cases | 11 | 11 |
+| Correct / extra / missed breaches on those 14 | 8 / 3 / 0 | 8 / 3 / 0 |
+
+In H16 the reader had answered a question without resolving the promise
+to supply a schedule. The dedicated check linked the answer. R12 changed
+the proposal index while retaining its breach. Both versions recorded
+I11 as a repeat, kept the two account numbers in I12 separate, and
+distinguished a future closure in I13 from current status in I14. In
+I14 both also raised an unwarranted condition reminder.
+
+I01 still failed on two inflections of a short Russian noun. I08 and I09
+gave a price whose subject appeared only in the preceding question.
+These cases were written by the implementer. The synthetic results
+provide no estimate of real breach recall.
+
 ## Requests, delivered answers and administrative promises
 
 The [20 focused synthetic tickets](review/support-evidence.json) cover

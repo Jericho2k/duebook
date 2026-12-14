@@ -203,7 +203,9 @@ def report(bundle, labels, record):
             snap.checkpoint for snap in run.snapshots
         ) != checkpoints(ticket):
             raise ValueError(f"unexpected snapshots for {key}")
-        score, metrics, errors = compare(case, labels[key], run.snapshots[-1])
+        score, metrics, errors = compare(
+            case, labels[key], run.snapshots[-1], run.detail.get("event_trace", ())
+        )
         rows.append(score_row(key, score, metrics))
         total += score
         fields.update(metrics)
@@ -260,6 +262,14 @@ def report(bundle, labels, record):
         f"{fields['breach_alerts']}. Review other alerts individually. Unknown outcomes "
         "and ambiguous dates cannot establish whether a breach occurred.",
         "",
+        "### Human-reviewed evidence at the deadline",
+        "",
+        f"Confirmed breaches detected on time — {fields['caught_at_due']} / "
+        f"{fields['breached']}. False alerts on promises kept on time — "
+        f"{fields['false_at_due']} / {fields['met']}. Missing traces — "
+        f"{fields['unscorable']}. Only reviewed single-action company promises count. "
+        "An empty denominator means the rate is unknown.",
+        "",
         "| Expected state → observed state | Count |",
         "| --- | ---: |",
         *(f"| {key} | {n} |" for key, n in sorted(fields.items()) if " → " in key),
@@ -287,6 +297,7 @@ def main(argv: Sequence[str]) -> None:
             sub.add_argument("--labels", required=True, type=Path)
         if command == "report":
             sub.add_argument("--run", required=True, type=Path)
+            sub.add_argument("--reviewed-labels", type=Path)
         if command == "run":
             sub.add_argument("--approval", required=True, type=Path)
             sub.add_argument("--max-usd", required=True, type=float)
@@ -316,6 +327,13 @@ def main(argv: Sequence[str]) -> None:
             if record["bundle_sha256"] != bundle_sha or record["labels_sha256"] != labels_sha:
                 raise ValueError("results were produced against a different bundle or labels")
             formatted = report(bundle, reviewed(bundle, label_data, bundle_sha), record)
+            if args.reviewed_labels:
+                sheet, sha = read_frozen(args.reviewed_labels)
+                labels = reviewed(bundle, sheet, bundle_sha)
+                if any(t["review"] != "complete" for t in labels.values()):
+                    raise ValueError("the second label sheet requires completed human review")
+                formatted += (f"\n## Offline rescore against reviewed labels `{sha}`\n\n"
+                              + report(bundle, labels, record))
             with args.out.open("x", encoding="utf-8") as stream:
                 stream.write(formatted)
     except (ValueError, KeyError, OSError) as error:
