@@ -5,10 +5,11 @@ from __future__ import annotations
 from collections import Counter
 
 from ..card import Party
+from ..events import Side
 from .generate import Fate, GoldCommitment
 from .real_sources import instant, source_messages, to_ticket
 from .result import PromiseStatus
-from .score import Counts, match, same_deadline
+from .score import Counts, alerted_at, match, same_deadline
 
 STATES = {"open_observed", "claimed", "fulfilled", "cancelled", "superseded", "unknown"}
 UNCLEAR = {"identity", "ownership", "conditional", "other"}
@@ -116,6 +117,25 @@ def compare(case, label, snapshot):
     counts: Counter[str] = Counter(excluded_anchors=len(excluded))
     errors = []
 
+    # Keep missed promises in the denominator. A shared anchor cannot identify
+    # which action was due, even if a predicted date happens to match.
+    overdue = set()
+    for g in gold:
+        if g.due_at is None:
+            continue
+        if gold_anchors[g.seq, g.owner.side] > 1:
+            counts["exact_shared"] += 1
+            continue
+        counts["exact_expected"] += 1
+        if (g.owner.side is Side.COMPANY and g.due_at <= snapshot.checkpoint.at
+                and labels[id(g)]["fulfillment"]["state"] == "open_observed"):
+            overdue.add(g.seq)
+    if overdue:
+        counts["breach_expected"] = len(overdue)
+    for p in snapshot.promises:
+        if alerted_at(p, snapshot.checkpoint):
+            counts["breach_alerts"] += 1
+
     def error(kind, *seqs):
         errors.append((kind, tuple(dict.fromkeys(seq for seq in seqs if seq is not None))))
 
@@ -144,6 +164,10 @@ def compare(case, label, snapshot):
             counts["deadline_judged"] += 1
             if same_deadline(g.due_at, p.due_at):
                 counts["deadline_right"] += 1
+                if g.due_at is not None:
+                    counts["exact_right"] += 1
+                    if g.seq in overdue and alerted_at(p, snapshot.checkpoint):
+                        counts["breach_right"] += 1
             else:
                 error(
                     "invented_deadline"

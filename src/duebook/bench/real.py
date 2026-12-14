@@ -226,6 +226,12 @@ def report(bundle, labels, record):
     heading = "V1 scores"
     if any(label["review"] == "pending" for label in labels.values()):
         heading = f"Draft V1 scores (machine-drafted, not human-reviewed, n={len(cases)})"
+    coverage = (
+        f"Breaches raised with the correct deadline on company promises labelled open "
+        f"past due — {fields['breach_right']} / {fields['breach_expected']}."
+        if fields["breach_expected"] else
+        "Breach recall is unmeasurable. No eligible company promise was labelled open past due."
+    )
     return "\n".join([
         "# Duebook Mendeley evaluation",
         "",
@@ -242,6 +248,17 @@ def report(bundle, labels, record):
         "| --- | ---: | ---: | ---: | ---: |",
         *rows,
         score_row("Total", total, fields),
+        "",
+        "### Deadline coverage at the last observation",
+        "",
+        f"Correct explicit deadlines on single-action anchors, including missed promises "
+        f"in the denominator — {fields['exact_right']} / {fields['exact_expected']}. "
+        f"Another {fields['exact_shared']} explicit deadlines share an opening and side "
+        "with other actions and need manual review.",
+        "",
+        f"{coverage} Total breach alerts across all anchors — "
+        f"{fields['breach_alerts']}. Review other alerts individually. Unknown outcomes "
+        "and ambiguous dates cannot establish whether a breach occurred.",
         "",
         "| Expected state → observed state | Count |",
         "| --- | ---: |",

@@ -167,6 +167,41 @@ def test_schema_is_strict_everywhere():
 # --------------------------------------------------------------- prompt ----
 
 
+def test_a_conditional_closure_gets_both_checks_only_on_the_current_turn():
+    t = Ticket()
+    t.say(IVAN, "We'll close tomorrow unless we hear back.")
+    previous = t.log[-1][0]
+    first, _ = build_messages(t.card, previous, CAL)
+    t.say(ANNA, "I still need help.")
+    second, _ = build_messages(t.card, t.log[-1][0], CAL, previous=previous)
+    assert first[0] == second[0]
+    for check in ("Check each clause", "administrative actions"):
+        assert check in first[1]["content"] and check not in second[1]["content"]
+
+
+def test_only_the_owing_side_gets_the_reminder_to_identify_a_delivered_answer():
+    t = Ticket()
+    text = "Проверю и сообщу результат."
+    t.say(IVAN, text, MakeCommitment(Party.COMPANY, "сообщить результат", text))
+    for author in (ANNA, IVAN):
+        t.say(author, "Баланс нулевой.")
+        messages, _ = build_messages(t.card, t.log[-1][0], CAL)
+        assert ("Quote the answer" in messages[1]["content"]) == (author == IVAN)
+
+
+@pytest.mark.parametrize(("line", "check"), [
+    ("Заменю кабель и проверю питание завтра.", True),
+    ("I'll check and replace the seal tomorrow.", True),
+    ("I'll check and you can call tomorrow.", False),
+    ("Check and reply. A driver arrives tomorrow.", False),
+])
+def test_a_trailing_day_prompts_a_scope_check_within_one_clause(line, check):
+    t = Ticket()
+    t.say(IVAN, line)
+    messages, _ = build_messages(t.card, t.log[-1][0], CAL)
+    assert ("scope of the final day" in messages[1]["content"]) == check
+
+
 def test_the_model_sees_the_card_and_one_message_never_the_transcript():
     t = Ticket()
     t.assign(None, IVAN.id)

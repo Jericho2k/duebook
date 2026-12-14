@@ -9,7 +9,7 @@ import pytest
 from duebook.bench import real
 from duebook.bench.experiment import make_methods
 from duebook.bench.real_labels import DRAFT_ANNOTATOR, compare, reviewed, validate
-from duebook.bench.real_sources import digest, read, to_ticket, write
+from duebook.bench.real_sources import digest, instant, read, to_ticket, write
 from duebook.bench.result import Promise, PromiseStatus, Snapshot, checkpoints
 from duebook.events import Side
 from duebook.reducer import RULES, replay
@@ -51,6 +51,41 @@ def test_unknown_fulfillment_is_unjudged_and_quotes_must_be_verbatim():
     label["commitments"][0]["opening"][0]["quote"] = "invented quote"
     with pytest.raises(ValueError, match="invalid evidence"):
         validate(conversation, label)
+
+
+def overdue_case(*actions):
+    conversation = case() | {"observed_at": "2017-11-04T00:00:00+00:00"}
+    text = "I'll " + " and ".join(actions) + " today."
+    conversation["messages"][1]["text"] = text
+    (cp,) = checkpoints(to_ticket(conversation))
+    quote = [{"message_id": "2", "quote": text}]
+    at = "2017-11-02T23:59:59+00:00"
+    label = {"commitments": [
+        {"id": action, "action": action, "owner_side": "company", "owner_actor_id": None,
+         "opening": quote, "deadline": {"kind": "exact", "at": at, "evidence": quote},
+         "fulfillment": {"state": "open_observed", "evidence": quote}}
+        for action in actions
+    ], "ambiguous": []}
+    validate(conversation, label)
+    return conversation, label, cp, Promise(Side.COMPANY, 2, actions[0], instant(at))
+
+
+def test_missing_or_unalertable_promises_still_count_toward_overdue_coverage():
+    conversation, label, cp, promise = overdue_case("repair")
+    for found, correct, alerts in [
+        ((), 0, 0), ((replace(promise, alertable=False),), 1, 0), ((promise,), 1, 1),
+    ]:
+        _, metrics, _ = compare(conversation, label, Snapshot(cp, found))
+        assert metrics["exact_expected"] == metrics["breach_expected"] == 1
+        assert metrics["exact_right"] == correct
+        assert metrics["breach_right"] == metrics["breach_alerts"] == alerts
+
+
+def test_shared_deadlines_need_review_and_cannot_hide_actual_alerts():
+    conversation, label, cp, promise = overdue_case("repair", "retest")
+    _, metrics, _ = compare(conversation, label, Snapshot(cp, (promise,)))
+    assert metrics["exact_shared"] == 2 and metrics["breach_alerts"] == 1
+    assert metrics["exact_expected"] == metrics["breach_expected"] == 0
 
 
 def test_labeling_page_writes_the_validated_annotation_sheet(tmp_path):
@@ -145,6 +180,7 @@ def test_live_preflight_precedes_any_request_and_reuses_the_meters_and_report(
     assert record["spend_usd"] == pytest.approx(0.003)
     rendered = real.report(bundle, reviewed(bundle, labels, "source-sha"), record)
     assert "| M1 | 0 / 0 / 0 |" in rendered
+    assert "Breach recall is unmeasurable" in rendered
     del record["wall_seconds"]
     assert "wall time unavailable" in real.report(bundle, reviewed(bundle, labels, "source-sha"),
                                                    record)

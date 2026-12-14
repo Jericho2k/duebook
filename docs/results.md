@@ -1,5 +1,44 @@
 # Results: event memory against the baselines
 
+## Requests, delivered answers and administrative promises
+
+The [20 focused synthetic tickets](review/support-evidence.json) cover
+requests, conditional closures, answers that do or do not deliver an update,
+and future work described alongside completed work. The reader now asks
+the model to check these cases before proposing changes. Closing rules
+remain at version 13.
+
+| Synthetic result | Merged #45 | Revised reader |
+| --- | ---: | ---: |
+| Both checkpoints correct | 18/20 | 20/20 |
+| Promises found | 16/17 | 17/17 |
+| Correct deadlines, including absent dates | 15/17 | 17/17 |
+| Breaches correct / extra / missed | 11 / 0 / 2 | 13 / 0 / 0 |
+
+R13 recovered the future passive closure. In the first 16 cases the
+candidate caught 8/9 breaches. R16 attached the trailing day only to
+the second action. We added a reminder to check its scope and four
+controls for shared and separate dates, requests and changed subjects.
+R06 correctly raised a condition check in both versions. These are
+development cases written by the implementer.
+
+The 310 earlier cases retained the same 245 correct, 26 extra and zero
+missed breaches, with 278/310 tickets correct at both checkpoints.
+Claim reviews stayed at 95 correct, six extra and 24 missed. Every
+final card replayed from stored proposals. No tickets failed or messages
+went unread. These figures measure derived notices under the default policy.
+
+Use the April format below with a handoff after message three, six workers,
+and null for an absent due day. Compare against `ec50b53`. We ran the
+candidate first with DeepSeek V4.1 Flash, reusing identical requests across
+versions. The focused comparisons cost $0.01385. The four incremental
+checks of the 310 known cases cost $0.00837 in total.
+
+The public-ticket evaluator now reports coverage of explicit deadlines
+separately from correct absent dates. Missing promises remain in the
+denominator. Shared openings need manual review. An empty set of confirmed
+overdue obligations provides no measure of breach recall.
+
 ## Paired deliveries and continuing access failures (closing rules 13)
 
 ### Known cases

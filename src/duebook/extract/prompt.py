@@ -13,6 +13,7 @@ must name its target twice — by handle and by a span copied from those words
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, field
 from datetime import datetime
 
@@ -318,6 +319,65 @@ def render_message(event: MessagePosted, cal: WorkCalendar) -> str:
     )
 
 
+_REQUEST_OR_CONDITION = re.compile(
+    r"\b(?:please|kindly|asked|could you|would you|let['’]?s|if|unless|in case|"
+    r"если|при условии|прошу|пожалуйста|давайте)\b", re.I,
+)
+_FOLLOW_UP = re.compile(
+    r"\b(?:get back|back to you|reply|report back|respond|update you|provide .*?time|"
+    r"session|investigat\w*|deployment|вернусь|ответ\w*|сообщ\w*|провер\w*)\b", re.I,
+)
+_CASE_ACTION = re.compile(
+    r"\b(?:clos(?:e|ing|ed)|reopen|cancel|resolv(?:e|ed|ing)|escalat\w*|training|"
+    r"закро\w*|закры\w*|переоткро\w*|отмен\w*|эскал\w*)\b", re.I,
+)
+_TRAILING_DAY = re.compile(
+    r"\b(?:and|и)\s+(?!(?:i|we|you|they|the|a|an|я|мы|вы|они)\b)"
+    r"[^.!?\n]*\b(?:today|tomorrow|сегодня|завтра)\s*(?:[.!]|$)", re.I,
+)
+
+
+def _reading_checks(card: Card, event: MessagePosted) -> list[str]:
+    """Focus the read on ambiguity in this turn, keeping the shared prefix stable."""
+    checks = []
+    if _REQUEST_OR_CONDITION.search(event.text):
+        checks.append(
+            "Check each clause separately. Requests, invitations, tentative times and reports "
+            "of asking someone to act do not bind the speaker, even with a date. Keep any "
+            "separate firm undertaking. Check BOTH sides of the action for a condition, "
+            "including absence of a reply. Put contingent work only in conditionals with "
+            "the whole offer quoted. A request for feedback after a firm promise does not "
+            "make that promise conditional."
+        )
+    if any(c.unresolved and not c.resolution and c.owner.side is event.author.side
+           and (_FOLLOW_UP.search(c.source.quote) or c.progress) for c in card.commitments):
+        checks.append(
+            "Compare this message with each outstanding outcome owed by the sender. A concrete "
+            "answer, investigation finding or proposed time may itself deliver a promised "
+            "reply, even without the word done. Quote the answer with its subject. Supplying "
+            "a time does not prove attendance. A report that the session took place or the "
+            "work was performed is resolved for that action only. Use progress only with "
+            "specific work remaining on THAT action. Do not infer completion from plans, "
+            "unrelated findings or another environment."
+        )
+    if _CASE_ACTION.search(event.text):
+        checks.append(
+            "Read through the final sentence for future work, including administrative "
+            "actions in passive voice. A commitment to close a case can follow a report "
+            "that the issue is already fixed. Keep its own deadline. A completed action, "
+            "a request for someone else to close, and a closure conditional on silence "
+            "are not firm new commitments."
+        )
+    if _TRAILING_DAY.search(event.text):
+        checks.append(
+            "Check the scope of the final day. For two coordinated actions promised together "
+            "by one speaker with a single trailing deadline, repeat due and due_quote on "
+            "BOTH. Preserve distinct dates. Never extend a date to a request, a different "
+            "subject or a separate sentence."
+        )
+    return checks
+
+
 def build_messages(
     card: Card,
     event: MessagePosted,
@@ -328,7 +388,8 @@ def build_messages(
     previous: MessagePosted | None = None,
 ) -> tuple[list[dict[str, str]], dict[str, str]]:
     rendered = render_card(card, event.at, cal, bound)
-    user = "\n\n".join((rendered.text, render_turn(event, cal, previous)))
+    turn = render_turn(event, cal, previous)
+    user = "\n\n".join((*_reading_checks(card, event), rendered.text, turn))
     return (
         [{"role": "system", "content": system_prompt(vocab)}, {"role": "user", "content": user}],
         rendered.aliases,
