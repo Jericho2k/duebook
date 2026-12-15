@@ -1,5 +1,91 @@
 # Results: event memory against the baselines
 
+## Subject and delivery on arrival · 15 December 2026
+
+[Decision 0012](decisions/0012-subject-and-delivery.md) is a shadow
+experiment. **Keep the production rule unchanged.** On the 20 tickets
+written after the candidate was frozen, extra breach notices fell from
+five to one. Both methods missed the same disputed claim. The sample is
+small and the implementer wrote the labels. Independent review and the
+[0007](decisions/0007-promise-reconciliation.md) release checks remain open.
+
+| Synthetic set | Breaches found, frozen → shadow | Extra breaches | Correct final states | Additional calls |
+| --- | ---: | ---: | ---: | ---: |
+| 344 earlier controls | 266 → 266 of 266 | 28 → 28 | 450 → 451 of 490 | 579 |
+| 56 subject challenges, Q and U | 26 → 28 of 28 | 26 → 7 | 28 → 49 of 56 | 135 |
+| [16 mixed development cases](review/answer-mix.json) | 9 → 9 of 10 | 3 → 1 | 16 → 18 of 20 | 49 |
+| [20 post-freeze cases](review/answer-holdout.json) | 12 → 12 of 13 | 5 → 1 | 18 → 22 of 24 | 56 |
+| All 436, including development | 313 → 315 of 317 | 62 → 37 | 512 → 540 of 590 | 819 |
+
+A claim review counts as a miss when a breach was owed. The table counts
+notices at the last observation. In both new sets the deadline counts
+agreed with the final counts. All replies preceded the deadlines. This
+does not measure late evidence or delivery latency. Both methods missed
+three openings and added one across the 436. One destructive false close
+in the frozen final cards fell to zero in shadow. No new false close was
+observed at handoff. On Q/U, mixed and post-freeze cases respectively,
+correct fulfillment with the expected message rose from 2 to 21 of 28,
+5 to 7 of 8 and 4 to 8 of 9.
+
+### Why the errors changed
+
+- Q24 had accepted the weight of the wrong frame. U09 had turned an
+  answer about the wrong stop into an unconfirmed claim. Both stayed open
+  in shadow. An early opening prompt classified 50 of the 56 obligations
+  as external and six as uncertain. The revised prompt asks what outcome
+  the customer expects. The first combined run then caught 27/28 with
+  nine extra breaches. Both reviewers accepted a larger device's memory
+  figure for the smaller one in U05. Supplying the intervening turns to
+  the delivery reviewer as well as the subject reviewer recovered U05.
+- Treating joint work reports as two possible answers raised extra
+  breaches on the 344 controls from 28 to 72. A second item often has no
+  verb in its own quote. Verified joint claims now follow 0009. Z04 also
+  showed why a verified report of emailing a document must stay a claim.
+  The final control total hides two gains (I01 and I08) and two new extra
+  breaches (L03 and E05). L03 had an uncertain verdict. E05 had a veto
+  on partial progress before a later check recognized a genuine answer.
+  The shadow policy preserved the veto.
+- In MX09 the customer says the locker is still in the original wing.
+  In OH10 the keys are still issued at the original location. The reader
+  and verifier recognized both disputes. The reducer rejected the first
+  denial's wording and the second denial's short evidence span. Each
+  produced a claim review instead of a breach. See [proposal
+  0013](decisions/0013-disputed-reports.md). MX08 retained an uncertain
+  verdict and OH20's directions were missed by the subject reviewer.
+
+### Reproduction and limits
+
+Use the April ticket construction below, one file at a time because
+some IDs recur across sets. For the new cases, hand over before the
+first b message on shorter threads and after message four on six-message
+threads. The 163 new messages were distinct after case and punctuation
+normalization. No whole message matched the previous review JSON or
+archived ticket rewrites checked. The last 20 include four conversations
+with two simultaneous obligations. Their 90 messages and labels were
+frozen before their first read.
+
+Run the existing experiment runner with the default event memory,
+traces and rule 13. Pass the resulting runs by ticket ID to
+`AnswerReview` in [bench/evidence.py](../src/duebook/bench/evidence.py).
+The control must reproduce the frozen snapshots before any calls.
+Classify the obligation from the opening prefix. Compare each new
+public company reply with the available subjects, then independently
+verify the literal answer. Only a sole outstanding company target can
+receive an exception to word overlap. Preserve target checks, identifiers,
+disputes, the original veto and ordinary verified reports. Replay stored
+checks in order. Never feed an alternate card back to the live reader.
+
+The 344 controls are the eight prior short sets used below. Reuse
+unchanged opening and subject judgments when comparing verifier inputs.
+The calls column counts the decisions required for one pass, including
+reused judgments. The post-freeze run used 159 original and 56 additional
+calls, costing $0.01291 and $0.00426 respectively. The most expensive
+ticket cost $0.00132 combined. Total reported synthetic spend including
+development, the interrupted first attempt and comparisons was $0.09134.
+All 436 final shadow traces replayed without further inference. These are
+paired comparisons on a single model and provider. Errors can correlate.
+No customer alerts were sent.
+
 ## When a reply changes the subject · 14 December 2026
 
 [Decision 0011](decisions/0011-promise-evidence.md) was tested in the
@@ -83,7 +169,7 @@ On [delivery controls](review/delivery-controls.json) V09–V24, the
 same diagnostic incorrectly accepted 13 of 16 external work reports at
 the time of the report. Seven were later disputed. None of those 13
 also had ordinary verified delivery at that turn. A later receipt cannot
-justify an earlier close. See [proposed decision 0012](decisions/0012-subject-and-delivery.md).
+justify an earlier close. See [decision 0012](decisions/0012-subject-and-delivery.md).
 
 ### Reproduction
 

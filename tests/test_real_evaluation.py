@@ -13,10 +13,11 @@ from duebook.bench.experiment import make_methods
 from duebook.bench.real_labels import DRAFT_ANNOTATOR, compare, reviewed, validate
 from duebook.bench.real_sources import digest, instant, read, to_ticket, write
 from duebook.bench.result import Promise, PromiseStatus, Snapshot, checkpoints, from_card
-from duebook.events import Side
-from duebook.extract.client import Completion
-from duebook.proposals import MakeCommitment, ResolveCommitment
+from duebook.events import CheckKind, Side
+from duebook.extract.client import Completion, ModelError
+from duebook.proposals import MakeCommitment, ResolveCommitment, Verdict, Verification
 from duebook.reducer import RULES, replay
+from duebook.store import promise_check
 from duebook.store.codec import encode
 from duebook.temporal import DayRef
 from scripts.label import Labels
@@ -467,3 +468,165 @@ def test_shadow_report_checks_frozen_source_and_counts_matching_proof_separately
     record["shadow_of"] = "other"
     with pytest.raises(ValueError, match="wrong shadow source"):
         real.report(bundle, labels, record, source)
+
+
+class _Answers:
+    def __init__(self, **changes):
+        self.changes = changes
+        self.calls = {}
+
+    def complete_json(self, messages, schema, name="output"):
+        text = self.calls[name] = messages[1]["content"]
+        data = json.loads(text.splitlines()[0])
+        if name == "obligation_kind":
+            out = {"result": "answer", "quote": data["promise"]}
+        elif name == "answer_subject":
+            out = {"result": "unique", "id": "mendeley:2#0", "quote": data["new_message"]}
+        else:
+            assert name == "answer"
+            out = {"verdict": "yes", "evidence_quote": data["message"],
+                   "delivery_quote": data["message"]}
+        if self.changes.get(name) == "error":
+            raise ModelError("outage")
+        return Completion(out | self.changes.get(name, {}), real.Usage(calls=1), provider="mock")
+
+
+def _arrival(model, *, opening="I'll tell you the kiln location.", reply="Near Bremen.",
+             prior=(), second=None, private=False, check=False):
+    ticket = to_ticket(_shadow_case())
+    first, source, handoff, question, last = ticket.events
+    last = replace(last, text=reply, public=not private)
+    ticket = replace(ticket, events=(first, replace(source, text=opening), handoff, question, last))
+    make = MakeCommitment(Party.COMPANY, opening, opening)
+    reads = ((), (make, second) if second else (make,), (), (), prior)
+    checks = ()
+    if check:
+        card = apply(apply(Card(ticket.ticket_id), first).card, ticket.events[1], [make]).card
+        for e in ticket.events[2:]:
+            card = apply(card, e).card
+        event = promise_check(card, card.commitments[0], CheckKind.HANDOFF, last.at, [last])
+        checks = ((event, (replace(prior[0], evidence_id=last.id),)),)
+    recorded = {ticket.ticket_id: real.Recorded(reads, checks=checks)}
+    reader = real.reference_method(real.Ledger(0), recorded=recorded)
+    reader.verifier = reader.reconciler = None
+    base = reader.run(ticket)
+    reader.ledger = real.Ledger(1)
+    reader.verifier = reader.reconciler = model
+    run = real.AnswerReview(reader, {ticket.ticket_id: base}).run(ticket)
+    return base, run
+
+
+def test_arrival_recovers_a_literal_answer_without_shared_words_or_future_context():
+    model = _Answers()
+    base, run = _arrival(model)
+    assert base.snapshots[-1].promises[0].status == "open"
+    assert run.snapshots[0] == base.snapshots[0]
+    promise = run.snapshots[-1].promises[0]
+    assert (promise.status, promise.closed_seq) == ("fulfilled", 5)
+    assert "My next question" not in model.calls["obligation_kind"]
+    assert "My next question" in model.calls["answer_subject"]
+    assert "My next question" in model.calls["answer"]
+    assert "answer_subject" not in model.calls["answer"]
+    assert "Near Bremen" not in model.calls["obligation_kind"]
+    assert run.usage.calls == 3
+    assert run.detail["reviews"][0]["proposal"]["evidence_id"] == "mendeley:4"
+
+
+@pytest.mark.parametrize("changes", [
+    {"obligation_kind": {"result": "unsure"}}, {"obligation_kind": {"quote": "invented"}},
+    {"answer_subject": {"id": "other"}}, {"answer_subject": {"quote": "invented"}},
+    {"answer": {"delivery_quote": "Bremen"}}, {"answer": {"verdict": "unsure"}},
+    {"answer": {"verdict": "no"}},
+])
+def test_arrival_needs_a_single_target_and_two_matching_literal_sources(changes):
+    _, run = _arrival(_Answers(**changes))
+    assert run.snapshots[-1].promises[0].status == "open"
+
+
+def test_provider_failure_never_counts_as_a_successful_negative_review():
+    _, run = _arrival(_Answers(answer="error"))
+    assert run.failure and run.snapshots[-1].promises[0].status == "open"
+
+
+def test_private_reply_is_never_sent_for_subject_comparison():
+    model = _Answers()
+    _, run = _arrival(model, private=True)
+    assert list(model.calls) == ["obligation_kind"]
+    assert run.snapshots[-1].promises[0].status == "open"
+
+
+def test_matching_digits_on_a_different_account_do_not_prove_delivery():
+    _, run = _arrival(_Answers(), opening="I'll report the balance on AX-701.",
+                      reply="The balance on BX-701 is ten francs.")
+    assert run.snapshots[-1].promises[0].status == "open"
+
+
+def test_a_second_obligation_keeps_the_rival_and_overlap_checks():
+    other = "I'll send the gate code."
+    _, run = _arrival(_Answers(), opening="I'll tell you the kiln location. " + other,
+                      second=MakeCommitment(Party.COMPANY, other, other))
+    assert len(run.snapshots[-1].promises) == 2
+    assert run.detail["reviews"][0]["decision"] == "not_about_target"
+
+
+@pytest.mark.parametrize("verdict", [Verdict.YES, Verdict.UNSURE])
+def test_wrong_subject_cannot_close_or_become_a_claim_even_at_the_next_review(verdict):
+    reply = "The second kiln is near Bremen."
+    p = ResolveCommitment("mendeley:2#0", reply, "kiln location",
+                          Verification(verdict, reply, delivery_quote=reply), delivered=True)
+    base, run = _arrival(_Answers(answer_subject={"result": "unknown"}),
+                         reply=reply, prior=(p,), check=True)
+    assert base.snapshots[-1].promises[0].status != "open"
+    assert run.snapshots[-1].promises[0].status == "open"
+    assert run.usage.calls == 2
+
+
+def test_original_verifier_veto_survives_a_positive_subject_match():
+    p = ResolveCommitment("mendeley:2#0", "Near Bremen.", "kiln location",
+                          Verification(Verdict.NO), delivered=True)
+    _, run = _arrival(_Answers(), prior=(p,))
+    assert run.detail["reviews"][0]["decision"] == "blocked"
+    assert run.snapshots[-1].promises[0].status == "open"
+
+
+def test_external_work_stays_a_claim_until_customer_confirmation():
+    reply = "The kiln has been repaired."
+    p = ResolveCommitment("mendeley:2#0", reply, "repair the kiln",
+                          Verification(Verdict.YES, reply))
+    base, run = _arrival(_Answers(obligation_kind={"result": "external"}),
+                         opening="I'll repair the kiln.", reply=reply, prior=(p,))
+    assert base.snapshots == run.snapshots
+    assert run.snapshots[-1].promises[0].status == "claimed"
+
+
+def test_a_verified_report_cannot_be_promoted_by_two_mistaken_answer_reviews():
+    reply = "The kiln location was emailed to the school."
+    p = ResolveCommitment("mendeley:2#0", reply, "kiln location", Verification(Verdict.YES, reply))
+    base, run = _arrival(_Answers(), reply=reply, prior=(p,))
+    assert run.snapshots == base.snapshots
+    assert run.snapshots[-1].promises[0].status == "claimed"
+    assert run.detail["reviews"][0]["decision"] == "blocked"
+
+
+def test_an_answer_to_one_target_cannot_reuse_a_proposal_for_another():
+    p = ResolveCommitment("other", "Near Bremen.", "kiln location",
+                          Verification(Verdict.YES, "Near Bremen.", delivery_quote="Near Bremen."),
+                          delivered=True)
+    _, run = _arrival(_Answers(), prior=(p,))
+    assert run.snapshots[-1].promises[0].status == "open"
+
+
+def test_arrival_report_requires_the_right_approval_and_distinguishes_empty_coverage(tmp_path):
+    base, run = _arrival(_Answers(), reply="The kiln is in Bremen.")
+    bundle = {"cases": [_shadow_case()]}
+    labels = {"M1": {"review": "pending", "commitments": [], "ambiguous": []}}
+    source = tmp_path / "source.json"
+    shared = {"route": real.ROUTE, "bundle_sha256": "a", "labels_sha256": "b",
+              "spend_usd": 0.004, "wall_seconds": 1}
+    write(source, shared | {"runs": [real.saved(base)]})
+    record = shared | {"runs": [real.saved(run)], "shadow_of": digest(source)}
+    with pytest.raises(ValueError, match="invalid paired run"):
+        real.report(bundle, labels, record, source)
+    text = real.report(bundle, labels, record | {"shadow_rule": "0012"}, source)
+    assert "| On arrival |" in text
+    assert "0 / 0" in text and "reply / fulfilled" in text

@@ -16,7 +16,7 @@ from zoneinfo import ZoneInfo
 from ..extract.client import DEFAULT_MODEL, openrouter_fields, settings_for
 from ..extract.cost import PRICES, Usage
 from ..temporal import WorkCalendar
-from .evidence import EvidenceReview
+from .evidence import AnswerReview, EvidenceReview
 from .experiment import make_methods, run_all, run_of, saved
 from .meter import Ledger
 from .methods import Recorded
@@ -27,6 +27,7 @@ from .result import checkpoints, snapshot_of
 from .score import Counts
 
 ROUTE = "OpenRouter / DeepInfra FP8 / " + DEFAULT_MODEL
+SHADOW = {"0011": EvidenceReview, "0012": AnswerReview}
 CALENDAR = WorkCalendar(ZoneInfo("Asia/Amman"), frozenset({6, 0, 1, 2, 3}))
 
 
@@ -163,8 +164,11 @@ def live(bundle, labels_path, bundle_sha, approval, max_usd, out, baseline=None)
         frozen = {r["ticket"]: run_of(r) for r in record["runs"]}
         if len(frozen) != len(record["runs"]) or set(frozen) != {c["id"] for c in bundle["cases"]}:
             raise ValueError("incomplete shadow source")
-        metadata = {"shadow_of": sha}
-    elif approval.get("shadow_of"):
+        rule = approval.get("shadow_rule", "0011")
+        if rule not in SHADOW:
+            raise ValueError("unapproved shadow rule")
+        metadata = {"shadow_of": sha, "shadow_rule": rule}
+    elif approval.get("shadow_of") or "shadow_rule" in approval:
         raise ValueError("approval covers shadow reviews only")
     if not os.environ.get("DUEBOOK_OPENROUTER_API_KEY"):
         raise ValueError("live evaluation requires DUEBOOK_OPENROUTER_API_KEY")
@@ -177,7 +181,7 @@ def live(bundle, labels_path, bundle_sha, approval, max_usd, out, baseline=None)
     ledger = Ledger(max_usd, PRICES[DEFAULT_MODEL])
     method = private_method(ledger)
     if baseline:
-        method = EvidenceReview(method, frozen)
+        method = SHADOW[rule](method, frozen)
     started = time.perf_counter()
     runs = run_all([method], [to_ticket(c) for c in bundle["cases"]], 1, journal=journal)
     write(
@@ -217,22 +221,32 @@ def _shadow_report(bundle, labels, record, baseline):
     if len(paired) != len(record["runs"]) or set(paired) != set(labels):
         raise ValueError("incomplete paired comparison")
     baseline_runs = {r["ticket"]: run_of(r) for r in original["runs"]}
+    method = SHADOW.get(record.get("shadow_rule", "0011"))
     scores = defaultdict(Counter)
     links, stages = Counter(), Counter()
     for case in bundle["cases"]:
         key = case["id"]
         before, run = baseline_runs[key], paired[key]
-        if before.failure or run.failure or run.method != EvidenceReview.name:
+        if before.failure or run.failure or not method or run.method != method.name:
             raise ValueError(f"failed or invalid paired run for {key}")
-        linked = tuple(map(snapshot_of, run.detail["linked"]))
-        for name, snaps in (("Frozen", before.snapshots), ("Checkpoint", run.snapshots),
-                            ("With request", linked)):
+        arms = {"Frozen": before.snapshots}
+        if method is AnswerReview:
+            arms["On arrival"] = run.snapshots
+        else:
+            arms["Checkpoint"] = run.snapshots
+            arms["With request"] = tuple(map(snapshot_of, run.detail["linked"]))
+        for name, snaps in arms.items():
             if tuple(s.checkpoint for s in snaps) != checkpoints(to_ticket(case)):
                 raise ValueError(f"wrong checkpoints for {key}")
-            score, counts, errors = compare(case, labels[key], snaps[-1])
+            trace = (before if name == "Frozen" else run).detail.get("event_trace", ())
+            score, counts, errors = compare(case, labels[key], snaps[-1], trace)
             scores[name].update(counts)
             scores[name].update(kind for kind, _ in errors)
             scores[name].update(missed=score.fn, extra=score.fp)
+        if method is AnswerReview:
+            stages.update("opening / " + x["result"] for x in run.detail["kinds"].values())
+            stages.update("reply / " + x["decision"] for x in run.detail["reviews"])
+            continue
         links.update(x["result"] for x in run.detail["links"].values())
         for row in run.detail["reviews"]:
             if row.get("skip") or row.get("reused"):
@@ -253,16 +267,27 @@ def _shadow_report(bundle, labels, record, baseline):
         f"| {m['wrong_or_missing_closing_evidence']} | {m['breach_alerts']} |"
         for name, m in scores.items()
     ]
+    notes = ["Only checkpoint outcomes can change. Deadline results above use the frozen trace.",
+             "A missing link reuses the checkpoint decision."]
+    if method is AnswerReview:
+        m = scores["On arrival"]
+        notes = [
+            "The original reads and checks are frozen. Only the shadow card changes.",
+            f"On arrival, confirmed breaches detected on time {m['caught_at_due']} / "
+            f"{m['breached']}, false alerts on kept promises {m['false_at_due']} / {m['met']}. "
+            "An empty denominator gives no rate.",
+        ]
     return report(bundle, labels, original) + "\n".join([
         "", "## Paired shadow review", "",
-        "Only checkpoint outcomes can change. Deadline results above use the frozen trace.",
+        notes[0],
         "Final states exclude ambiguous, unmatched and unknown outcomes. "
         "Check the cited message separately even when a state agrees.", "",
         "| Arm | Missed / extra openings | Correct states | Right fulfillment and source "
         "| Unsupported fulfillments | Wrong evidence | Final breaches |",
         "| --- | ---: | ---: | ---: | ---: | ---: | ---: |", *table, "",
         f"Incremental cost ${record['spend_usd']:.5f} in {record['wall_seconds']:.1f} seconds "
-        f"for {len(paired)} tickets. A missing link reuses the checkpoint decision.",
+        f"for {len(paired)} tickets and {sum(r.usage.calls for r in paired.values())} calls.",
+        notes[1],
         f"Maximum additional spend per ticket was "
         f"${max(r.usage.usd() or 0 for r in paired.values()):.5f}.", "",
         "| Link or review stage | Count |", "| --- | ---: |",

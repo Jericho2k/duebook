@@ -52,7 +52,9 @@ own message closes a promise, in
 debtor report can support two separate claims, in
 [decision 0009](docs/decisions/0009-joint-claims.md). The benchmark-only
 comparison of review timing and earlier request evidence is covered by
-[decision 0011](docs/decisions/0011-promise-evidence.md).
+[decision 0011](docs/decisions/0011-promise-evidence.md). The benchmark-only check of the
+subject and kind of delivery on arrival is covered by
+[decision 0012](docs/decisions/0012-subject-and-delivery.md).
 
 If a task cannot be done well within these rules, do not change them. Do the
 part that fits, and write the proposed change as a decision record in

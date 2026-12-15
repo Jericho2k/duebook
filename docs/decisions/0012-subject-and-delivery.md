@@ -1,6 +1,6 @@
 # Verify the subject and the kind of delivery separately
 
-Status **Proposed**. No production change.
+Status **Accepted by the owner** in chat on 2026-12-14 for shadow evaluation only.
 
 ## Context
 
@@ -25,7 +25,7 @@ the first call's mistake.
    before an answer affects a promise. Preserve all production checks
    while evaluating the candidate.
 
-## Proposal
+## Decision
 
 Test option 3 in shadow mode. At opening, distinguish a promised answer
 or artifact from a promise to perform work elsewhere. Preserve uncertainty.
