@@ -223,9 +223,17 @@ def compare(case, label, snapshot, trace=()):
     overdue = set()
     for g in gold:
         c = labels[id(g)]
-        if ("outcome" in c and label.get("review") == "complete"
-                and c["fulfillment"]["state"] == "fulfilled"):
-            counts["expected_" + c["outcome"]] += 1
+        if c["fulfillment"]["state"] == "fulfilled":
+            counts["expected_fulfillments"] += 1
+            anchor = g.seq, g.owner.side
+            if gold_anchors[anchor] > 1 or found_anchors[anchor] > 1:
+                counts["shared_fulfillments"] += 1
+            elif not found_anchors[anchor]:
+                counts["missing_fulfillments"] += 1
+            else:
+                counts["matched_fulfillments"] += 1
+            if "outcome" in c and label.get("review") == "complete":
+                counts["expected_" + c["outcome"]] += 1
         if g.due_at is None:
             continue
         if gold_anchors[g.seq, g.owner.side] > 1:
@@ -251,6 +259,8 @@ def compare(case, label, snapshot, trace=()):
         errors.append((kind, tuple(dict.fromkeys(seq for seq in seqs if seq is not None))))
 
     for g in missing:
+        counts["partial_opening" if found_anchors[g.seq, g.owner.side]
+               else "absent_opening"] += 1
         later = {ids[e["message_id"]] for e in labels[id(g)]["opening"][1:]}
         swapped = any(p.seq == g.seq and p.side != g.owner.side for p in extra)
         if swapped:

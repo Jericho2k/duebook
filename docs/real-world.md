@@ -251,15 +251,24 @@ Two additional comparisons use the same runner and source requirements.
   verifier sees the original sources without the proposed outcome type.
   Keep the issue link as context only. An identical company message after
   the opening cannot supply new information twice. An existing claim
-  still needs confirmation.
-- `openings` also looks for one missing unconditional company action.
-  The first reader selects a sentence and owner. A separate reader must
-  identify the same owner and cite a unique clause inside that sentence
-  with consistent timing, without seeing the selection.
-  If the reader already found a promise, only an uncovered sentence can
-  supply another one. Preserve all original proposal indices. The reducer
-  decides whether to admit the additional proposal. A new promise may
-  affect later judgments as a rival.
+  still needs confirmation. A separate check sees only the reply and the
+  selected sentence. It must extract a literal factual clause. The
+  context checks use separate prompts on the same short-output model
+  preset, so their errors can be correlated.
+- `openings` checks each uncovered passage of the public message for new
+  work owed by the sender. A second call sees the passage and message
+  without the proposed owner. It must independently identify the same
+  owner and a unique literal clause. No date is required. Any timing
+  must agree with the source. The reducer tests the additional proposals
+  together on the same prefix. Only suggestions passing that check count
+  toward potential opening coverage. They never enter the tracked card,
+  affect a dispute, produce an alert or receive fulfillment credit.
+
+The report separates an entirely missing opening from a partially
+recognized group. It shows correct evidence over matched single actions
+and over all expected fulfillments after the usual identity exclusions.
+The latter includes missing and shared openings. A match on message
+and owing side is a lead for review, not proof of action identity.
 
 These are benchmark comparisons. Frozen reads cannot measure changes to
 the production extractor. Keep the local review sheet and scores private.

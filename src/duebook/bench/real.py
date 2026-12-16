@@ -13,6 +13,7 @@ from dataclasses import asdict, replace
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
+from ..events import Side
 from ..extract.client import DEFAULT_MODEL, openrouter_fields, settings_for
 from ..extract.cost import PRICES, Usage
 from ..lifecycle import NoticeKind, notices
@@ -25,7 +26,7 @@ from .methods import Recorded
 from .real_labels import OUTCOMES, compare, index_labels, label_differences, reviewed, validate
 from .real_mendeley import prepare as prepare_mendeley
 from .real_sources import instant, read, read_frozen, source_messages, to_ticket, write
-from .result import checkpoints, snapshot_of
+from .result import Promise, checkpoints, snapshot_of
 from .score import Counts
 
 ROUTE = "OpenRouter / DeepInfra FP8 / " + DEFAULT_MODEL
@@ -247,6 +248,7 @@ def _shadow_report(bundle, labels, record, baseline):
     method = SHADOW.get(record.get("shadow_rule", "0011"))
     scores = defaultdict(Counter)
     links, stages = Counter(), Counter()
+    candidates = Counter()
     failed, removed, added = [], [], []
     for case in bundle["cases"]:
         key = case["id"]
@@ -284,6 +286,16 @@ def _shadow_report(bundle, labels, record, baseline):
         if method is AnswerReview:
             if review_failed:
                 continue
+            proposed = tuple(
+                Promise(Side(x["side"]), x["seq"], x["proposal"]["action"], None, alertable=False)
+                for x in run.detail["reviews"]
+                if x.get("stage") == "action" and x["decision"] == "review"
+            )
+            if proposed:
+                snap = run.snapshots[-1]
+                trial = replace(snap, promises=snap.promises + proposed)
+                widened, _, _ = compare(case, labels[key], trial)
+                candidates.update(matched=widened.tp - score.tp, extra=widened.fp - score.fp)
             stages.update("opening / " + x["result"] for x in run.detail["kinds"].values())
             stages.update("issue / " + x["request"]["result"]
                           for x in run.detail["kinds"].values() if "request" in x)
@@ -330,6 +342,11 @@ def _shadow_report(bundle, labels, record, baseline):
         if removed or added:
             notes.extend(["Removed keys — " + (", ".join(removed) or "none"),
                           "Added keys — " + (", ".join(added) or "none")])
+        if candidates:
+            notes.append(f"Review-only candidates matched {candidates['matched']} additional "
+                         f"opening slots and added {candidates['extra']} unmatched suggestions. "
+                         "Matching the message and side does not verify the action. These "
+                         "suggestions cannot affect tracked promises, evidence or alerts.")
     return report(bundle, labels, original) + "\n".join([
         "", "## Paired shadow review", "",
         notes[0],
@@ -340,6 +357,19 @@ def _shadow_report(bundle, labels, record, baseline):
         "| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |", *table, "",
         "Totals count breach and claim notices at the final observation, excluding reminders "
         "and delivery attempts.", "",
+        "### Where coverage is lost", "",
+        "An absent opening has no action on the labelled message for the owing side. "
+        "A partial opening has fewer than expected. Both counts are in actions. "
+        "Source credit requires a single matched action. The last column also counts "
+        "missing and shared actions in the denominator.", "",
+        "| Arm | Absent | Partial | Missing fulfilled | Shared fulfilled | "
+        "Right source / matched | Right source / all expected |",
+        "| --- | ---: | ---: | ---: | ---: | ---: | ---: |",
+        *(f"| {name} | {m['absent_opening']} | {m['partial_opening']} | "
+          f"{m['missing_fulfillments']} | {m['shared_fulfillments']} | "
+          f"{m['fulfilled_with_evidence']} / {m['matched_fulfillments']} | "
+          f"{m['fulfilled_with_evidence']} / {m['expected_fulfillments']} |"
+          for name, m in scores.items()), "",
         *(f"{name} · {kind} with the reviewed source — "
           f"{m['sourced_' + kind]} / {m['expected_' + kind]}."
           for name, m in scores.items() for kind in OUTCOMES if m["expected_" + kind]),
