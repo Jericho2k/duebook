@@ -1,8 +1,112 @@
 # Results: event memory against the baselines
 
+## Paired model judgments · 17 December 2026
+
+**Gemini Decision 2 gave the best result on the 476 development tickets.
+Keep it in shadow.** It reduced extra breaches from 27 to 8. The number
+of final notices fell from 495 to 483. Much of the gain was a correct
+change of notice type. A customer claim or a report of completed work can
+still need a person to check it.
+
+### Development results
+
+| Supplement to 0013 | Found / 343 | Missed | Extra breaches | Claim checks | Total notices | Wrong terminal closures |
+|---|---:|---:|---:|---:|---:|---:|
+| None | 343 | 0 | 27 | 125 | 495 | 0 |
+| DeepSeek | 328 | 15 | 19 | 121 | 468 | 17 |
+| DeepSeek + claims | 322 | 21 | 8 | 138 | 468 | 17 |
+| Gemini | 343 | 0 | 19 | 121 | 483 | 0 |
+| **Gemini + claims** | **343** | **0** | **8** | **132** | **483** | **0** |
+| Agreement | 343 | 0 | 19 | 123 | 485 | 0 |
+| Agreement + claims | 343 | 0 | 11 | 131 | 485 | 0 |
+| Agreement at 0.90 | 343 | 0 | 27 | 124 | 494 | 0 |
+| Agreement at 0.90 + claims | 343 | 0 | 26 | 125 | 494 | 0 |
+
+[Counts and failing IDs by set](review/decision-comparison.csv) ·
+[Provider costs, timings, opening counts and sensitivity checks](review/decision-measurements.json)
+
+Each model got the same 5,600 questions across 2,277 public message prefixes.
+Both reviewed the same stored 0013 cards, which already include DeepSeek
+extraction and earlier checks. The extra judgments can only project changes
+to unresolved promises. They cannot fix missing promises or reopen a wrong
+closure. Discovery of new work is measured separately. No production card,
+notice or delivery changed. Counts cover final notices, without retries or
+reminders. Miss counts at the expected deadlines matched final misses.
+
+The claims option moves a debtor's report of external completion to a manual
+check. Agreement requires the same target, sentence and effect. The 0.90
+variant additionally requires that probability for both Gemini choices.
+On T01 and T03 DeepSeek accepted reports from previous jobs as claims for
+four obligations in the current job. On E04 a discussion of pickup logistics
+was mistaken for completion. Separate DeepSeek questions can therefore lose
+breaches even with the original reader held fixed.
+
+For Gemini + claims the eight remaining extras were four claims, three
+fulfilled promises and one deadline. On J27 and X08 Gemini chose dispute
+without selecting supporting evidence. This blocked three claims. Ignoring
+only those unlinked dispute votes in a post-hoc replay reduced extras to five
+and raised checks to 135. Total notices stayed at 483. This is diagnostic.
+Keep ambiguous disputes visible until independently checked.
+
+### Fresh validation
+
+We chose Gemini + claims before running the [24 new bilingual tickets](review/decision-holdout.json).
+All 96 messages were new to this comparison. The same runner first read the
+tickets with the current event memory, then ran 0013 and both supplements.
+
+| Method | Found / 10 | Missed | Extra breaches | Claim checks | Total notices |
+|---|---:|---:|---:|---:|---:|
+| Current event memory | 8 | 2 | 9 | 3 | 20 |
+| 0013 shadow | 9 | 1 | 4 | 2 | 15 |
+| Gemini + claims | 9 | 1 | 1 | 4 | 14 |
+| DeepSeek + claims | 9 | 1 | 1 | 4 | 14 |
+| Agreement + claims | 9 | 1 | 1 | 4 | 14 |
+
+No additional breach was lost against 0013. No wrong terminal closure was
+scored. The three leading variants tied on this small set. V03 recovered
+under 0013 when the customer directly contradicted a claimed badge change.
+V12 and V20 account for three breaches redirected to review. The holdout
+does not establish zero misses.
+
+**V11 exposed a scoring and extraction problem.** A single message promised
+registrations for Bea and Vik. Only Bea was registered. The reader stored
+one compound obligation and raised a breach for it. The scorer matched
+that obligation to Bea, leaving Vik unmatched. This counts one extra and
+one miss despite a visible group alert. Reversing label order gives 10/10
+and zero extras without changing any prediction. We retained the original
+9/10. The missing individual obligation is a genuine product limitation.
+
+On the 476 development tickets, reversing label order alone changes the
+leading variant from 343 to 331 hits. The 12 affected tickets have multiple
+actions sharing an opening and deadline. This measures sensitivity to
+ordering. It does not show 12 additional product misses. Future evaluation
+should bind each labeled action to its own source clause and object, marking
+unresolved matches explicitly. Gemini flagged multiple actions on 105/138
+multi-action openings and 5/363 single-action openings. DeepSeek did so on
+63/138 and 0/363. We counted a several verdict or more than one sentence
+marked as new work. Gemini identified both multi-action openings on the
+fresh set, including V11. The projection deliberately kept them out of the card.
+
+### Reproduction and cost
+
+Use commit `0f1fe38` and the protocol below. Score each set separately.
+For the additional offline comparisons, vary Gemini's probability cutoff,
+require agreement for only one change type, or veto Gemini when DeepSeek
+finds a dispute. The order check reverses the gold array before matching.
+All comparisons use the same stored answers. The measurements file omits
+zero counters in the additional projections.
+
+OpenRouter served Gemini Decision 2 on Google Vertex global and DeepSeek
+V4.1 Flash on DeepInfra FP8 with zero retention, collection denied and no
+fallback. Development judgments cost $0.098855 and $0.157585 respectively.
+Median call times were 249 ms and 599 ms under concurrent load. Fresh reads
+and judgments cost $0.027237, excluding 23 local cache hits on repeated
+verification and deadline checks. Total synthetic spend including two
+route checks was **$0.283804**. All tickets completed on both models.
+
 ## Comparing decisions on frozen conversations · 17 December 2026
 
-**Offline stress test only.** No Gemini results are included. These are stored
+**Offline stress test only.** The following table uses stored
 synthetic reads and deliberate errors injected into the proposed decision
 comparison. The live reader, reducer, outbox and alerts are unchanged.
 
@@ -54,7 +158,7 @@ a sensitivity check. Questions about new work are scored separately at message
 level. Neither new openings nor projected completions affect subsequent inputs.
 The [new synthetic set](review/decision-holdout.json) has 24 tickets and 96
 messages with no normalized whole-message overlap against earlier review sets.
-Freeze the candidate before testing it. Require no lost breach at its deadline,
+The validation criteria require no lost breach at its deadline,
 no added wrong closure, fewer extra alerts and fewer total interruptions.
 
 For masked public data use `real review-status` to count complete reviews and
