@@ -1,5 +1,27 @@
 # Results: event memory against the baselines
 
+## Conversation context under forced errors · 16 December 2026
+
+The two checks can agree and still pick the wrong subject. In an early
+version we forced both to choose the first candidate update and first
+sentence. Ten expected breach notices disappeared. The new context
+check is limited to undated updates with no dated company rival.
+
+We replayed the [same 476 synthetic cases](review/report-outcomes.csv)
+with the saved 0013 judgments. For new issue links we picked the first
+earlier public customer message. We tested three responses to a proposed
+update separately. The reader abstained, the verifier vetoed the first
+sentence, or both selected the first update and first sentence.
+The supplementary promise reader abstained in all 569 calls per pass.
+
+Only **three** updates reached the new issue check. In each pass the
+breach notice keys were identical to 0013 at the 510 distinct ticket and
+deadline pairs through observation and at ticket end. The same 343
+expected and 27 extra final breach notices remained. The conditional
+copy filter matched no stored synthetic proposals. This tests where a
+wrong interpretation can affect alerts. It gives no new estimate of
+model accuracy or the effects of adding new obligations.
+
 ## Reports, disputes and promised updates · 16 December 2026
 
 **Keep this candidate in shadow.** It recovered the disputed breaches in

@@ -715,3 +715,29 @@ def test_compound_promise_keeps_independent_clauses_and_a_shared_deadline():
     assert [c.state for c in ticket.card.commitments] == [
         CommitmentState.CLAIMED, CommitmentState.OPEN
     ]
+
+
+@pytest.mark.parametrize(("extra", "due", "timing", "expect_firm"), [
+    ("", None, "", False),
+    (" We will send the layout.", None, "", True),
+    ("", "Thursday", "", True),
+    ("", None, " tomorrow", True),
+])
+def test_an_exact_conditional_copy_does_not_also_open_an_unqualified_promise(
+    extra, due, timing, expect_firm,
+):
+    clause = "We will send the layout" + timing
+    condition = "if the permit arrives"
+    offer = f"{clause} {condition}"
+    line = offer + "." + extra
+    firm = {"owner": "company", "action": "send layout", "quote": clause,
+            "due": NO_DUE, "due_quote": due}
+    raw = output(commitments=[firm], conditionals=[firm | {
+        "quote": offer, "condition": condition, "due_quote": None,
+    }])
+    t = Ticket()
+    event = MessagePosted(id="e1", ticket_id="T-1", seq=1, at=t.now, author=IVAN, text=line)
+    result = Extractor(FakeModel(raw), CAL).extract(t.card, event)
+    assert not result.malformed
+    assert any(isinstance(p, MakeCommitment) for p in result.proposals) == expect_firm
+    assert sum(isinstance(p, MakeConditional) for p in result.proposals) == 1

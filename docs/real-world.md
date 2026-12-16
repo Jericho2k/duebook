@@ -5,7 +5,11 @@
 Use the frozen masked bundle and a separate empty review file. Keep model
 outputs, scores and draft labels hidden from the reviewer. To start the
 local editor, run `python scripts/label.py "$p/bundle.json" "$p/independent-review.json"`.
-The editor starts blank if that file does not exist.
+The editor starts blank if that file does not exist. On a blank thread,
+reveal one message at a time. Record the expected outcome before revealing
+any response, then read the whole thread before marking it reviewed.
+The full-thread button is for checking the complete record. This is a
+review workflow, with no technical restriction on reading ahead.
 
 For each promise, read the opening first. Record the minimum evidence that
 would satisfy it in your own words. Use the same criterion even when you
@@ -42,6 +46,11 @@ python -m duebook.bench.experiment real report "$p/bundle.json" \
   --labels "$p/labels.json" --run "$p/run.json" \
   --reviewed-labels "$p/independent-review.json" --out "$p/rescored.md"
 ```
+
+The offline report lists differences between the two sheets by opening
+message and owing side, including missing actions, dates, status and
+proof message. Check the actual actions and wording manually. Shared
+openings and uncertain identity or ownership need separate adjudication.
 
 Only single-action openings with explicit, reviewed timing evidence count
 in this measure. The scorer reconstructs the notices from the last recorded
@@ -232,3 +241,19 @@ claims separately and together at the final observation. These are
 potential notices, excluding reminders and retries. The reviewed
 fulfillment denominator includes missed openings. Shared openings cannot
 earn source credit from a guess about which action was delivered.
+
+Two additional comparisons use the same runner and source requirements.
+
+- `context` builds on 0013. For an undated update, link a literal customer
+  description already available at opening. With no dated company rival,
+  require separate subject and delivery judgments on the same obligation
+  and sentence of the new message. Keep the issue link as context only.
+- `openings` also looks for one missing unconditional company action.
+  Require a literal clause, consistent timing and separate verification.
+  If the reader already found a promise, only an uncovered sentence can
+  supply another one. Preserve all original proposal indices. The reducer
+  decides whether to admit the additional proposal. A new promise may
+  affect later judgments as a rival.
+
+These are benchmark comparisons. Frozen reads cannot measure changes to
+the production extractor. Keep the local review sheet and scores private.

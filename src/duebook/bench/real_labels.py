@@ -112,6 +112,44 @@ def validate(case, label):
         evidence(item["evidence"])
 
 
+def label_differences(first, second):
+    """Compare two annotation sheets before consulting any reader predictions."""
+    def anchors(ticket):
+        groups = {}
+        for c in ticket["commitments"]:
+            key = c["opening"][0]["message_id"], c["owner_side"]
+            groups.setdefault(key, []).append(c)
+        return groups
+
+    def sources(c):
+        return {e["message_id"] for e in c["fulfillment"]["evidence"]}
+
+    for ticket, draft in first.items():
+        review = second[ticket]
+        old, new = anchors(draft), anchors(review)
+        excluded = {item["evidence"][0]["message_id"] for t in (draft, review)
+                    for item in t["ambiguous"] if item["kind"] in ("identity", "ownership")}
+        for key in sorted(old.keys() | new.keys()):
+            left, right = old.get(key, []), new.get(key, [])
+            if key[0] in excluded:
+                changes = ["ambiguous"]
+            elif len(left) > 1 or len(right) > 1:
+                changes = ["shared opening"]
+            elif not left or not right:
+                changes = ["review only" if right else "original only"]
+            else:
+                a, b = left[0], right[0]
+                changes = []
+                x, y = a["deadline"], b["deadline"]
+                if x["kind"] != y["kind"] or (x["at"] and instant(x["at"]) != instant(y["at"])):
+                    changes.append("deadline")
+                if a["fulfillment"]["state"] != b["fulfillment"]["state"]:
+                    changes.append("state")
+                elif a["fulfillment"]["state"] != "unknown" and sources(a) != sources(b):
+                    changes.append("proof message")
+            yield ticket, *key, len(left), len(right), changes
+
+
 def _at_deadline(g, result, trace):
     """Use only the prefix visible at the cutoff, even after a later confirmation."""
     frame = next((f for f in reversed(trace) if instant(f["at"]) <= g.due_at), None)

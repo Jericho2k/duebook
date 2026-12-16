@@ -20,14 +20,15 @@ from .evidence import AnswerReview, EvidenceReview
 from .experiment import make_methods, run_all, run_of, saved
 from .meter import Ledger
 from .methods import Recorded
-from .real_labels import OUTCOMES, compare, index_labels, reviewed, validate
+from .real_labels import OUTCOMES, compare, index_labels, label_differences, reviewed, validate
 from .real_mendeley import prepare as prepare_mendeley
 from .real_sources import read, read_frozen, source_messages, to_ticket, write
 from .result import checkpoints, snapshot_of
 from .score import Counts
 
 ROUTE = "OpenRouter / DeepInfra FP8 / " + DEFAULT_MODEL
-SHADOW = {"0011": EvidenceReview, "0012": AnswerReview, "0013": AnswerReview}
+SHADOW = {"0011": EvidenceReview, "0012": AnswerReview, "0013": AnswerReview,
+          "context": AnswerReview, "openings": AnswerReview}
 CALENDAR = WorkCalendar(ZoneInfo("Asia/Amman"), frozenset({6, 0, 1, 2, 3}))
 
 
@@ -248,6 +249,8 @@ def _shadow_report(bundle, labels, record, baseline):
             scores[name].update(missed=score.fn, extra=score.fp)
         if method is AnswerReview:
             stages.update("opening / " + x["result"] for x in run.detail["kinds"].values())
+            stages.update("issue / " + x["request"]["result"]
+                          for x in run.detail["kinds"].values() if "request" in x)
             stages.update(x.get("stage", "reply") + " / " + x["decision"]
                           for x in run.detail["reviews"])
             continue
@@ -404,6 +407,22 @@ def report(bundle, labels, record, baseline=None):
     ])
 
 
+def _label_report(original, reviewed_labels):
+    rows = list(label_differences(original, reviewed_labels))
+    changed = [r for r in rows if r[-1]]
+    return "\n".join([
+        "### Annotation differences before model scoring", "",
+        f"{len(rows) - len(changed)} of {len(rows)} opening-message and side pairs "
+        "had one action on each sheet and matching deadline, state and proof message. "
+        "This does not establish that the actions or quoted spans have the same meaning. "
+        "Review shared and ambiguous openings separately.", "",
+        "| Ticket | Opening | Side | Original / reviewed actions | Review needed |",
+        "| --- | --- | --- | ---: | --- |",
+        *(f"| {ticket} | {msg} | {side} | {a} / {b} | {', '.join(why)} |"
+          for ticket, msg, side, a, b, why in changed), "",
+    ])
+
+
 def main(argv: Sequence[str]) -> None:
     parser = argparse.ArgumentParser(prog="python -m duebook.bench.experiment real")
     cmds = parser.add_subparsers(dest="cmd", required=True)
@@ -451,14 +470,15 @@ def main(argv: Sequence[str]) -> None:
             label_data, labels_sha = read_frozen(args.labels)
             if record["bundle_sha256"] != bundle_sha or record["labels_sha256"] != labels_sha:
                 raise ValueError("results were produced against a different bundle or labels")
-            formatted = report(bundle, reviewed(bundle, label_data, bundle_sha), record,
-                               args.shadow_of)
+            original = reviewed(bundle, label_data, bundle_sha)
+            formatted = report(bundle, original, record, args.shadow_of)
             if args.reviewed_labels:
                 sheet, sha = read_frozen(args.reviewed_labels)
                 labels = reviewed(bundle, sheet, bundle_sha)
                 if any(t["review"] != "complete" for t in labels.values()):
                     raise ValueError("the second label sheet requires completed human review")
                 formatted += (f"\n## Offline rescore against reviewed labels `{sha}`\n\n"
+                              + _label_report(original, labels)
                               + report(bundle, labels, record, args.shadow_of))
             with args.out.open("x", encoding="utf-8") as stream:
                 stream.write(formatted)

@@ -503,12 +503,12 @@ class _Answers:
 
 
 def _arrival(model, *, opening="I'll tell you the kiln location.", reply="Near Bremen.",
-             prior=(), second=None, private=False, check=False, rule="0012"):
+             prior=(), second=None, private=False, check=False, rule="0012", due=None):
     ticket = to_ticket(_shadow_case())
     first, source, handoff, question, last = ticket.events
     last = replace(last, text=reply, public=not private)
     ticket = replace(ticket, events=(first, replace(source, text=opening), handoff, question, last))
-    make = MakeCommitment(Party.COMPANY, opening, opening)
+    make = MakeCommitment(Party.COMPANY, opening, opening, due, "tomorrow" if due else "")
     reads = ((), (make, second) if second else (make,), (), (), prior)
     checks = ()
     if check:
@@ -737,3 +737,119 @@ def test_collective_review_requires_the_full_report_and_preserves_a_veto(options
     assert [c.state for c in claimed.commitments] == ["open", "open"]
     if options.get("veto"):
         assert not reviews
+
+
+class _ContextJudge(_Answers):
+    def complete_json(self, messages, schema, name="output"):
+        if name == "obligation_kind":
+            return super().complete_json(messages, schema, name)
+        self.calls[name] = messages[1]["content"]
+        data = {
+            "request_link": LINK,
+            "answer_subject": {"result": "unique", "id": "mendeley:2#0", "quote": "S2"},
+            "update_delivery": {"result": "unique", "id": "mendeley:2#0", "quote": "S2"},
+            "new_work": {"result": "none", "action": "", "quote": "", "timing": ""},
+        }[name]
+        change = self.changes.get(name, {})
+        if change == "error":
+            raise ModelError("outage")
+        return Completion(data | change, real.Usage(calls=1), provider="mock")
+
+
+def _news(**kwargs):
+    judge = _ContextJudge(obligation_kind={"result": "update"}, **kwargs)
+    _, run = _arrival(judge, opening="We'll get back to you about this.",
+                      reply="Thanks. The jade kiln passed inspection. Could you send a photo?",
+                      rule="context")
+    return judge.calls, run
+
+
+def test_a_finding_inside_a_followup_uses_the_linked_issue_and_only_the_new_evidence():
+    calls, run = _news()
+    assert "My next question" not in calls["request_link"]
+    assert "passed inspection" not in calls["request_link"]
+    assert calls["answer_subject"] == calls["update_delivery"]
+    assert "My next question" in calls["update_delivery"]
+    assert run.detail["kinds"]["mendeley:2#0"]["request"] == LINK
+    assert run.detail["reviews"][0]["proposal"]["quote"] == "The jade kiln passed inspection."
+    assert run.snapshots[-1].promises[0].status == "fulfilled"
+
+
+@pytest.mark.parametrize("changes", [
+    {"request_link": {"quote": "invented"}},
+    {"request_link": {"id": "mendeley:3", "quote": "My next question."}},
+    {"request_link": {"result": "unknown"}},
+    {"answer_subject": {"quote": "S99"}},
+    {"update_delivery": {"quote": "S1"}},
+    {"update_delivery": {"id": "mendeley:2#1"}},
+    {"update_delivery": "error"},
+])
+def test_an_update_needs_a_grounded_link_and_independent_agreement_on_the_same_sentence(changes):
+    _, run = _news(**changes)
+    assert run.snapshots[-1].promises[0].status == "open"
+    assert bool(run.failure) == (changes.get("update_delivery") == "error")
+
+
+@pytest.mark.parametrize(("timing", "quote", "proof", "recorded", "count"), [
+    ("tomorrow", "We'll attend tomorrow", "We'll attend tomorrow", False, 1),
+    ("", "We'll attend tomorrow", "We'll attend tomorrow", False, 0),
+    ("tomorrow", "We'll attend tomorrow", "attend tomorrow", False, 0),
+    ("", "We will call", "We will call", False, 0),
+    ("tomorrow", "We'll attend tomorrow", "We'll attend tomorrow", True, 2),
+    ("", "We'll send the map", "We'll send the map", True, 1),
+])
+def test_recovering_an_omitted_undertaking_requires_literal_timing_and_a_separate_check(
+    timing, quote, proof, recorded, count,
+):
+    class Missing(_Answers):
+        def complete_json(self, messages, schema, name="output"):
+            if name == "new_work":
+                data = {"result": "company", "action": "attend", "quote": quote, "timing": timing}
+            elif name == "verify_new_work":
+                data = {"verdict": "yes", "evidence_quote": proof}
+            else:
+                return super().complete_json(messages, schema, name)
+            return Completion(data, real.Usage(calls=1), provider="mock")
+
+    ticket = to_ticket(case())
+    first = MakeCommitment(Party.COMPANY, "send map", "We'll send the map")
+    ticket = replace(ticket, events=(ticket.events[0], replace(ticket.events[1],
+                     text="We'll send the map. We'll attend tomorrow.")))
+    reads = ((first,) if recorded else ())
+    method = real.reference_method(real.Ledger(0), recorded={"M1": real.Recorded(((), reads))})
+    base = method.run(ticket)
+    method.ledger = real.Ledger(1)
+    method.verifier = method.reconciler = Missing()
+    run = real.AnswerReview(method, {"M1": base}, "openings").run(ticket)
+    assert len(base.snapshots[-1].promises) == int(recorded)
+    assert len(run.snapshots[-1].promises) == count
+    if count > len(reads):
+        assert run.snapshots[-1].promises[-1].due_at.day == 3
+        assert run.detail["reviews"][0]["proposal"]["due"] is None
+
+
+def test_sheet_comparison_separates_identity_uncertainty_from_proof_disagreement():
+    source = {"message_id": "2", "quote": "I'll check."}
+    item = {"opening": [source], "owner_side": "company",
+            "deadline": {"kind": "absent", "at": None},
+            "fulfillment": {"state": "fulfilled", "evidence": [source]}}
+    draft = {"commitments": [item], "ambiguous": []}
+    other = item | {"fulfillment": {"state": "fulfilled", "evidence": [{"message_id": "3"}]}}
+    reviewed = draft | {"commitments": [other]}
+    assert "proof message" in real._label_report({"M1": draft}, {"M1": reviewed})
+    reviewed["commitments"].append(item)
+    text = real._label_report({"M1": draft}, {"M1": reviewed})
+    assert "shared opening" in text and "| proof message |" not in text
+
+
+@pytest.mark.parametrize("rival", [False, True])
+def test_linked_update_cannot_reroute_a_dated_promise_or_its_rival(rival):
+    model = _ContextJudge(obligation_kind={"result": "update"})
+    other = MakeCommitment(Party.COMPANY, "supply map", "supply map tomorrow",
+                           DayRef(1), "tomorrow")
+    opening = "We'll get back to you and supply map tomorrow" if rival else "I'll reply tomorrow"
+    _, run = _arrival(model, opening=opening, rule="context", second=other if rival else None,
+                      due=None if rival else DayRef(1))
+    assert "sentences" not in json.loads(model.calls["answer_subject"])
+    assert "update_delivery" not in model.calls
+    assert any(p.due_at for p in run.snapshots[-1].promises)

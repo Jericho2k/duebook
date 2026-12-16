@@ -36,7 +36,12 @@ PAGE = r"""<!doctype html>
 <label>Thread <select id="thread" disabled></select></label>
 <output id="status" aria-live="polite">Loading frozen transcripts…</output>
 <main hidden>
-  <section><h2>Messages</h2><div id="messages"></div></section>
+  <section><h2>Messages</h2>
+    <p>Record the promise and what would satisfy it before revealing the reply.</p>
+    <button id="next">Reveal next message</button><button id="all">Show full thread</button>
+    <span id="position"></span>
+    <div id="messages"></div>
+  </section>
   <section>
     <h2>Annotations</h2>
     <p>Highlight text in a message, then choose <strong>Use selection</strong> in a quote row.</p>
@@ -212,6 +217,19 @@ function entry(container, kind, value) {
   container.append(item);
 }
 
+function reveal(count) {
+  const list = byId("messages");
+  const end = Math.min(count, list.children.length);
+  Array.from(list.children).forEach((el, i) => { el.hidden = i >= end; });
+  byId("position").textContent = end + " of " + list.children.length;
+  byId("next").hidden = byId("all").hidden = end === list.children.length;
+  byId("next").onclick = () => {
+    reveal(end + 1);
+    list.scrollTop = list.children[end].offsetTop - list.firstChild.offsetTop;
+  };
+  byId("all").onclick = () => reveal(list.children.length);
+}
+
 function show(id) {
   active = data.cases.find(item => item.id === id);
   original = data.labels.tickets.find(item => item.ticket_id === id);
@@ -230,6 +248,9 @@ function show(id) {
     article.append(heading, body);
     byId("messages").append(article);
   }
+  const started = original.review === "complete" || original.commitments.length ||
+                  original.ambiguous.length;
+  reveal(started ? active.messages.length : 1);
   byId("messages").scrollTop = 0;
   byId("annotator").value = original.annotator === data.draft_annotator ? "" : original.annotator;
   byId("complete").checked = original.review === "complete";
@@ -270,6 +291,8 @@ byId("unclear").onclick = () => {
 
 byId("editor").onsubmit = async event => {
   event.preventDefault();
+  if (byId("complete").checked && !byId("next").hidden)
+    return status("Read the entire thread before marking it reviewed.", true);
   const ticket = {
     ...original, annotator: byId("annotator").value.trim() || original.annotator,
     review: byId("complete").checked ? "complete" : "pending",
@@ -284,7 +307,9 @@ byId("editor").onsubmit = async event => {
     });
     if (!response.ok) throw Error(await response.text());
     data.labels.tickets[data.labels.tickets.indexOf(original)] = ticket;
+    const visible = byId("messages").querySelectorAll("article:not([hidden])").length;
     show(ticket.ticket_id);
+    reveal(visible);
     byId("status").textContent = "Saved · " + byId("status").textContent;
   } catch (error) {
     status(error.message, true);
