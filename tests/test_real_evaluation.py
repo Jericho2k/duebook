@@ -503,13 +503,16 @@ class _Answers:
 
 
 def _arrival(model, *, opening="I'll tell you the kiln location.", reply="Near Bremen.",
-             prior=(), second=None, private=False, check=False, rule="0012", due=None):
+             prior=(), second=None, private=False, check=False, rule="0012", due=None,
+             previous=None):
     ticket = to_ticket(_shadow_case())
     first, source, handoff, question, last = ticket.events
     last = replace(last, text=reply, public=not private)
+    if previous:
+        question = replace(question, author=last.author, text=previous[0])
     ticket = replace(ticket, events=(first, replace(source, text=opening), handoff, question, last))
     make = MakeCommitment(Party.COMPANY, opening, opening, due, "tomorrow" if due else "")
-    reads = ((), (make, second) if second else (make,), (), (), prior)
+    reads = ((), (make, second) if second else (make,), (), previous[1] if previous else (), prior)
     checks = ()
     if check:
         card = apply(apply(Card(ticket.ticket_id), first).card, ticket.events[1], [make]).card
@@ -646,6 +649,37 @@ def test_arrival_report_requires_the_right_approval_and_distinguishes_empty_cove
     assert "0 / 0" in text and "reply / fulfilled" in text
 
 
+def test_failed_review_retains_frozen_scores_and_gets_no_credit_for_partial_work(tmp_path):
+    base, run = _arrival(_Answers(), reply="The kiln is in Bremen.")
+    bundle = {"cases": [_shadow_case()]}
+    item = {"id": "a", "action": "location", "owner_side": "company",
+            "opening": [{"message_id": "2"}], "deadline": {"kind": "absent", "at": None},
+            "fulfillment": {"state": "fulfilled", "evidence": [{"message_id": "4"}]}}
+    labels = {"M1": {"review": "pending", "commitments": [item], "ambiguous": []}}
+    source = tmp_path / "source.json"
+    shared = {"route": real.ROUTE, "bundle_sha256": "a", "labels_sha256": "b",
+              "spend_usd": 0.004, "wall_seconds": 1}
+    write(source, shared | {"runs": [real.saved(base)]})
+    record = shared | {"runs": [real.saved(run) | {"failure": "review failed"}],
+                       "shadow_of": digest(source), "shadow_rule": "0012"}
+    text = real.report(bundle, labels, record, source)
+    assert "1 of 1 ticket reviews failed" in text and "reply / fulfilled" not in text
+    assert "| On arrival | 0 / 0 | 0 / 1 | 0 |" in text
+    record["runs"][0].update(failure="crashed: OverBudget: cap reached", detail={})
+    assert "M1 (budget)" in real.report(bundle, labels, record, source)
+    record["runs"][0]["failure"] = "broken replay"
+    with pytest.raises(ValueError, match="invalid paired run"):
+        real.report(bundle, labels, record, source)
+
+
+def test_late_answer_keeps_the_original_breach_at_the_deadline():
+    base, run = _arrival(_Answers(), opening="I'll tell you the kiln location tomorrow.",
+                         reply="The kiln is in Bremen.", due=DayRef(1))
+    keys = real._breaches(base)
+    assert len(keys) == 2
+    assert real._breaches(run) == {k for k in keys if k.startswith("deadline ")}
+
+
 @pytest.mark.parametrize(("kind", "verdict", "expected"), [
     ("update", Verdict.YES, "fulfilled"),
     ("update", Verdict.NO, "open"),
@@ -744,11 +778,17 @@ class _ContextJudge(_Answers):
         if name == "obligation_kind":
             return super().complete_json(messages, schema, name)
         self.calls[name] = messages[1]["content"]
+        if name in ("answer_subject", "update_delivery"):
+            payload = json.loads(self.calls[name])
+            if "sentences" in payload:
+                options = schema["properties"]
+                assert options["quote"]["enum"] == ["", *payload["sentences"]]
+                assert options["id"]["enum"] == ["", *payload["obligations"]]
         data = {
             "request_link": LINK,
             "answer_subject": {"result": "unique", "id": "mendeley:2#0", "quote": "S2"},
             "update_delivery": {"result": "unique", "id": "mendeley:2#0", "quote": "S2"},
-            "new_work": {"result": "none", "action": "", "quote": "", "timing": ""},
+            "new_work": {"result": "none", "id": ""},
         }[name]
         change = self.changes.get(name, {})
         if change == "error":
@@ -768,11 +808,37 @@ def test_a_finding_inside_a_followup_uses_the_linked_issue_and_only_the_new_evid
     calls, run = _news()
     assert "My next question" not in calls["request_link"]
     assert "passed inspection" not in calls["request_link"]
-    assert calls["answer_subject"] == calls["update_delivery"]
+    original = json.loads(calls["answer_subject"])
+    assert original.pop("expected") == {"mendeley:2#0": "update"}
+    assert original == json.loads(calls["update_delivery"])
     assert "My next question" in calls["update_delivery"]
     assert run.detail["kinds"]["mendeley:2#0"]["request"] == LINK
     assert run.detail["reviews"][0]["proposal"]["quote"] == "The jade kiln passed inspection."
     assert run.snapshots[-1].promises[0].status == "fulfilled"
+
+
+@pytest.mark.parametrize("claimed", [True, False])
+def test_another_company_message_cannot_confirm_its_claim_or_repeat_an_update(claimed):
+    class Judge(_ContextJudge):
+        def complete_json(self, messages, schema, name="output"):
+            if name == "answer_subject" and name not in self.calls:
+                self.calls[name] = messages[1]["content"]
+                data = {"result": "unknown", "id": "", "quote": ""}
+                return Completion(data, real.Usage(calls=1), provider="mock")
+            return super().complete_json(messages, schema, name)
+
+    reply = "Thanks. The jade kiln is working."
+    report = "The kiln has been repaired."
+    proposal = ResolveCommitment("mendeley:2#0", report, "repair the kiln",
+                                 Verification(Verdict.YES, report))
+    judge = Judge(obligation_kind={"result": "update"})
+    _, run = _arrival(judge, opening="I'll repair the kiln." if claimed else "I'll update you.",
+                      rule="context", reply=reply,
+                      previous=(report, (proposal,)) if claimed else (reply, ()))
+    assert "update_delivery" not in judge.calls
+    assert run.snapshots[-1].promises[0].status == ("claimed" if claimed else "open")
+    expected = "awaiting_confirmation" if claimed else "repeated_message"
+    assert run.detail["reviews"][-1]["decision"] == expected
 
 
 @pytest.mark.parametrize("changes", [
@@ -790,23 +856,28 @@ def test_an_update_needs_a_grounded_link_and_independent_agreement_on_the_same_s
     assert bool(run.failure) == (changes.get("update_delivery") == "error")
 
 
-@pytest.mark.parametrize(("timing", "quote", "proof", "recorded", "count"), [
-    ("tomorrow", "We'll attend tomorrow", "We'll attend tomorrow", False, 1),
-    ("", "We'll attend tomorrow", "We'll attend tomorrow", False, 0),
-    ("tomorrow", "We'll attend tomorrow", "attend tomorrow", False, 0),
-    ("", "We will call", "We will call", False, 0),
-    ("tomorrow", "We'll attend tomorrow", "We'll attend tomorrow", True, 2),
-    ("", "We'll send the map", "We'll send the map", True, 1),
+@pytest.mark.parametrize(("timing", "quote", "sentence", "party", "recorded", "count"), [
+    ("tomorrow", "We'll attend tomorrow", "S2", "company", False, 1),
+    ("", "We'll attend", "S2", "company", False, 0),
+    ("tomorrow", "We'll attend tomorrow", "S1", "company", False, 0),
+    ("", "We will call", "S2", "company", False, 0),
+    ("tomorrow", "We'll attend tomorrow", "S2", "agent", False, 0),
+    ("tomorrow", "We'll attend tomorrow", "S2", "company", True, 2),
+    ("", "We'll send the map", "S1", "company", True, 1),
 ])
 def test_recovering_an_omitted_undertaking_requires_literal_timing_and_a_separate_check(
-    timing, quote, proof, recorded, count,
+    timing, quote, sentence, party, recorded, count,
 ):
     class Missing(_Answers):
         def complete_json(self, messages, schema, name="output"):
             if name == "new_work":
-                data = {"result": "company", "action": "attend", "quote": quote, "timing": timing}
+                choices = schema["properties"]["id"]["enum"]
+                assert choices == (["", "S2"] if recorded else ["", "S1", "S2"])
+                self.prompt = messages[1]["content"]
+                data = {"result": "company", "id": sentence}
             elif name == "verify_new_work":
-                data = {"verdict": "yes", "evidence_quote": proof}
+                assert messages[1]["content"] == self.prompt
+                data = {"result": party, "action": "attend", "quote": quote, "timing": timing}
             else:
                 return super().complete_json(messages, schema, name)
             return Completion(data, real.Usage(calls=1), provider="mock")
@@ -815,7 +886,7 @@ def test_recovering_an_omitted_undertaking_requires_literal_timing_and_a_separat
     first = MakeCommitment(Party.COMPANY, "send map", "We'll send the map")
     ticket = replace(ticket, events=(ticket.events[0], replace(ticket.events[1],
                      text="We'll send the map. We'll attend tomorrow.")))
-    reads = ((first,) if recorded else ())
+    reads = (first,) if recorded else ()
     method = real.reference_method(real.Ledger(0), recorded={"M1": real.Recorded(((), reads))})
     base = method.run(ticket)
     method.ledger = real.Ledger(1)

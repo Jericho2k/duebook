@@ -247,9 +247,15 @@ Two additional comparisons use the same runner and source requirements.
 - `context` builds on 0013. For an undated update, link a literal customer
   description already available at opening. With no dated company rival,
   require separate subject and delivery judgments on the same obligation
-  and sentence of the new message. Keep the issue link as context only.
+  and sentence of the new message. Both select from the same IDs. The
+  verifier sees the original sources without the proposed outcome type.
+  Keep the issue link as context only. An identical company message after
+  the opening cannot supply new information twice. An existing claim
+  still needs confirmation.
 - `openings` also looks for one missing unconditional company action.
-  Require a literal clause, consistent timing and separate verification.
+  The first reader selects a sentence and owner. A separate reader must
+  identify the same owner and cite a unique clause inside that sentence
+  with consistent timing, without seeing the selection.
   If the reader already found a promise, only an uncovered sentence can
   supply another one. Preserve all original proposal indices. The reducer
   decides whether to admit the additional proposal. A new promise may
@@ -257,3 +263,12 @@ Two additional comparisons use the same runner and source requirements.
 
 These are benchmark comparisons. Frozen reads cannot measure changes to
 the production extractor. Keep the local review sheet and scores private.
+
+An incomplete on-arrival report identifies model review failures and
+budget stops. Score those tickets with the original trace in both arms
+and omit them from review-stage counts. This conservative comparison
+describes reverting the entire affected ticket. It cannot establish
+accuracy for a complete run. The ledger includes spending on interrupted
+tickets even when their individual usage is missing. Compare exact breach
+keys at their own deadlines and at the final observation separately.
+Unchanged keys alone say nothing about whether an alert was warranted.

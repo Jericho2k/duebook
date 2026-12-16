@@ -15,6 +15,8 @@ from zoneinfo import ZoneInfo
 
 from ..extract.client import DEFAULT_MODEL, openrouter_fields, settings_for
 from ..extract.cost import PRICES, Usage
+from ..lifecycle import NoticeKind, notices
+from ..store.codec import decode_card
 from ..temporal import WorkCalendar
 from .evidence import AnswerReview, EvidenceReview
 from .experiment import make_methods, run_all, run_of, saved
@@ -22,7 +24,7 @@ from .meter import Ledger
 from .methods import Recorded
 from .real_labels import OUTCOMES, compare, index_labels, label_differences, reviewed, validate
 from .real_mendeley import prepare as prepare_mendeley
-from .real_sources import read, read_frozen, source_messages, to_ticket, write
+from .real_sources import instant, read, read_frozen, source_messages, to_ticket, write
 from .result import checkpoints, snapshot_of
 from .score import Counts
 
@@ -214,6 +216,25 @@ def score_row(ticket, score, fields):
     )
 
 
+def _breaches(run):
+    """Track the original notice keys, including alerts withdrawn before the end."""
+    end = run.snapshots[-1].checkpoint.at
+    frames = [(instant(f["at"]), decode_card(f["card"])) for f in run.detail["event_trace"]]
+    cutoffs = {c.due.deadline.due_at for _, card in frames for c in card.commitments
+               if c.due and c.due.deadline.due_at <= end}
+    keys = set()
+    for at in cutoffs | {end}:
+        card = next((card for when, card in reversed(frames) if when <= at), None)
+        if card:
+            for n in notices(card, at):
+                if n.kind is NoticeKind.BREACHED:
+                    if n.due_at == at:
+                        keys.add("deadline " + n.key)
+                    if at == end:
+                        keys.add("final " + n.key)
+    return keys
+
+
 def _shadow_report(bundle, labels, record, baseline):
     original, sha = read_frozen(baseline)
     if (record["shadow_of"] != sha or record["route"] != ROUTE
@@ -226,28 +247,43 @@ def _shadow_report(bundle, labels, record, baseline):
     method = SHADOW.get(record.get("shadow_rule", "0011"))
     scores = defaultdict(Counter)
     links, stages = Counter(), Counter()
+    failed, removed, added = [], [], []
     for case in bundle["cases"]:
         key = case["id"]
         before, run = baseline_runs[key], paired[key]
-        if before.failure or run.failure or not method or run.method != method.name:
+        stopped = (run.failure or "").startswith("crashed: OverBudget:")
+        review_failed = method is AnswerReview and (stopped or run.failure == "review failed")
+        if (before.failure or (run.failure and not review_failed) or not method
+                or run.method != method.name or run.ticket_id != key):
             raise ValueError(f"failed or invalid paired run for {key}")
         arms = {"Frozen": before.snapshots}
         if method is AnswerReview:
-            if run.detail.get("rule", "0012") != record["shadow_rule"]:
+            if not stopped and run.detail.get("rule", "0012") != record["shadow_rule"]:
                 raise ValueError("wrong shadow rule in trace")
-            arms["On arrival"] = run.snapshots
+            if review_failed:
+                # Never credit a partial review or silently remove its ticket from the cohort.
+                failed.append(key + (" (budget)" if stopped else ""))
+                arms["On arrival"] = before.snapshots
+            else:
+                arms["On arrival"] = run.snapshots
+                old, new = _breaches(before), _breaches(run)
+                removed.extend(sorted(old - new))
+                added.extend(sorted(new - old))
         else:
             arms["Checkpoint"] = run.snapshots
             arms["With request"] = tuple(map(snapshot_of, run.detail["linked"]))
         for name, snaps in arms.items():
             if tuple(s.checkpoint for s in snaps) != checkpoints(to_ticket(case)):
                 raise ValueError(f"wrong checkpoints for {key}")
-            trace = (before if name == "Frozen" else run).detail.get("event_trace", ())
+            scored = before if name == "Frozen" or review_failed else run
+            trace = scored.detail.get("event_trace", ())
             score, counts, errors = compare(case, labels[key], snaps[-1], trace)
             scores[name].update(counts)
             scores[name].update(kind for kind, _ in errors)
             scores[name].update(missed=score.fn, extra=score.fp)
         if method is AnswerReview:
+            if review_failed:
+                continue
             stages.update("opening / " + x["result"] for x in run.detail["kinds"].values())
             stages.update("issue / " + x["request"]["result"]
                           for x in run.detail["kinds"].values() if "request" in x)
@@ -285,6 +321,15 @@ def _shadow_report(bundle, labels, record, baseline):
             f"{m['breached']}, false alerts on kept promises {m['false_at_due']} / {m['met']}. "
             "An empty denominator gives no rate.",
         ]
+        if failed:
+            notes[0] += (f" **Incomplete comparison.** {len(failed)} of {len(paired)} "
+                         "ticket reviews failed. These retain their frozen results and are "
+                         "excluded from the stage counts. Affected tickets — " + ", ".join(failed))
+        notes.append("Breach keys compared separately at their own deadline and at the end. "
+                     f"Removed {len(removed)}, added {len(added)}. A changed key needs review.")
+        if removed or added:
+            notes.extend(["Removed keys — " + (", ".join(removed) or "none"),
+                          "Added keys — " + (", ".join(added) or "none")])
     return report(bundle, labels, original) + "\n".join([
         "", "## Paired shadow review", "",
         notes[0],
@@ -299,9 +344,10 @@ def _shadow_report(bundle, labels, record, baseline):
           f"{m['sourced_' + kind]} / {m['expected_' + kind]}."
           for name, m in scores.items() for kind in OUTCOMES if m["expected_" + kind]),
         f"Incremental cost ${record['spend_usd']:.5f} in {record['wall_seconds']:.1f} seconds "
-        f"for {len(paired)} tickets and {sum(r.usage.calls for r in paired.values())} calls.",
-        notes[1],
-        f"Maximum additional spend per ticket was "
+        f"for {len(paired)} tickets and {sum(r.usage.calls for r in paired.values())} "
+        "recorded calls. Interrupted tickets can lack per-call accounting.",
+        *notes[1:],
+        f"Maximum recorded additional spend per ticket was "
         f"${max(r.usage.usd() or 0 for r in paired.values()):.5f}.", "",
         "| Link or review stage | Count |", "| --- | ---: |",
         *(f"| {k} | {v} |" for k, v in sorted((links + stages).items())), "",
