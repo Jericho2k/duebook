@@ -30,6 +30,22 @@ def index_labels(bundle, labels, bundle_sha):
     return by_ticket
 
 
+def review_counts(bundle, labels, bundle_sha):
+    """Count complete blind annotations separately from draft or unresolved cases."""
+    indexed = index_labels(bundle, labels, bundle_sha)
+    counts = Counter(tickets=len(indexed), complete=0, met=0, breached=0)
+    for case in bundle["cases"]:
+        entry = indexed[case["id"]]
+        if entry["review"] != "complete" or entry["annotator"].strip() in ("", DRAFT_ANNOTATOR):
+            continue
+        validate(case, entry)
+        counts["complete"] += 1
+        for action in entry["commitments"]:
+            if outcome := action["deadline"].get("review"):
+                counts[outcome["result"]] += 1
+    return dict(counts)
+
+
 def reviewed(bundle, labels, bundle_sha):
     by_ticket = index_labels(bundle, labels, bundle_sha)
     for case in bundle["cases"]:

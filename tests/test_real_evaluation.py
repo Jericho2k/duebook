@@ -8,8 +8,9 @@ import httpx
 import pytest
 
 from duebook import Card, Party, WorkCalendar, apply
-from duebook.bench import real
+from duebook.bench import decisions, real
 from duebook.bench.experiment import make_methods
+from duebook.bench.meter import OverBudget
 from duebook.bench.real_labels import DRAFT_ANNOTATOR, compare, reviewed, validate
 from duebook.bench.real_sources import digest, instant, read, to_ticket, write
 from duebook.bench.result import Promise, PromiseStatus, Snapshot, checkpoints, from_card
@@ -982,3 +983,139 @@ def test_linked_update_cannot_reroute_a_dated_promise_or_its_rival(rival):
     assert "sentences" not in json.loads(model.calls["answer_subject"])
     assert "update_delivery" not in model.calls
     assert any(p.due_at for p in run.snapshots[-1].promises)
+
+
+def test_blind_status_excludes_drafts_and_never_treats_an_open_promise_as_a_breach():
+    conversation, label, _, _ = overdue_case("repair")
+    bundle = {"cases": [conversation]}
+    entry = label | {"ticket_id": "M1", "review": "complete", "annotator": DRAFT_ANNOTATOR}
+    sheet = {"bundle_sha256": "abc", "tickets": [entry]}
+    assert real.review_counts(bundle, sheet, "abc")["complete"] == 0
+    entry["annotator"] = "Review team"
+    assert real.review_counts(bundle, sheet, "abc") == {
+        "tickets": 1, "complete": 1, "met": 0, "breached": 0
+    }
+
+
+def test_decision_review_uses_only_public_messages_available_at_arrival():
+    ticket, base = _shadow_ticket()
+    events = list(ticket.events)
+    events[-2] = replace(events[-2], public=False)
+    first, opening, last = decisions.batches(replace(ticket, events=tuple(events)), base)
+    assert first[2]["history"] == [] and opening[1] == {}
+    assert "Bremen" not in str(opening[2])
+    assert [turn[0] for turn in last[2]["history"]] == [1, 2]
+    assert set(last[3]) == {"S1", "link_P1", "effect_P1"}
+
+
+def _decision_arm(ticket, base, model, choice="delivered", probability=.96):
+    def respond(request):
+        data = json.loads(request.content)
+        assert data["provider"]["zdr"] and data["provider"]["data_collection"] == "deny"
+        assert not data["provider"]["allow_fallbacks"]
+        vertex = model == decisions.DECISION_MODEL
+        host = "google-vertex/global" if vertex else "deepinfra/fp8"
+        assert data["provider"]["only"] == data["provider"]["order"] == [host]
+        body = data if vertex else json.loads(data["messages"][-1]["content"])
+        reply = "Bremen" in str(body["state"]["latest"])
+        choices = {k: "none" for k in body["questions"]}
+        if reply:
+            choices.update(effect_P1=choice, link_P1="S1")
+        if vertex:
+            assert request.url.path == "/api/v1/decisions"
+            answers = {k: dict(type="choice", choice=v, probabilities={v: probability})
+                       for k, v in choices.items()}
+            return httpx.Response(200, json={"answers": answers,
+                                             "usage": {"cost": .00001, "input_tokens": 25}})
+        assert request.url.path.endswith("/chat/completions")
+        return httpx.Response(200, json={"choices": [{"message": {"content": json.dumps(choices)}}],
+                                        "usage": {"cost": .00001, "prompt_tokens": 25}})
+
+    client = decisions.decision_client("fake", model)
+    with httpx.Client(transport=httpx.MockTransport(respond)) as client.http:
+        return decisions.DecisionReview(client, real.Ledger(.1), {ticket.ticket_id: base}).run(
+            ticket)
+
+
+def test_paired_model_agreement_is_measured_without_changing_the_card():
+    ticket, base = _shadow_ticket()
+    a = _decision_arm(ticket, base, decisions.DEFAULT_MODEL)
+    b = _decision_arm(ticket, base, decisions.DECISION_MODEL, probability=.86)
+    assert a.usage == b.usage and a.usage.prompt_tokens == 100
+    arms = dict(decisions.variants(ticket, base, a, b, ticket.end))
+    assert arms["both"].promises[0].closed_seq == 5
+    assert arms["both90"].promises[0].status == PromiseStatus.OPEN
+    assert a.snapshots == b.snapshots == base.snapshots
+    early = decisions.projected(ticket, base, [a, b], ticket.events[-2].at)
+    assert early.promises[0].status == PromiseStatus.OPEN
+
+
+def test_disagreement_and_incomplete_runs_never_get_combined_credit():
+    ticket, base = _shadow_ticket()
+    a = _decision_arm(ticket, base, decisions.DEFAULT_MODEL)
+    b = _decision_arm(ticket, base, decisions.DECISION_MODEL, "progress")
+    assert decisions.projected(ticket, base, [a, b], ticket.end).promises[0].status == "open"
+    with pytest.raises(ValueError, match="incomplete"):
+        decisions.projected(ticket, base, [a, replace(b, failure="timeout")], ticket.end)
+
+
+def test_a_company_claim_cannot_be_its_own_confirmation():
+    ticket, base = _shadow_ticket()
+    for choice, expected in [("claimed", PromiseStatus.CLAIMED), ("confirmed", PromiseStatus.OPEN)]:
+        arm = _decision_arm(ticket, base, decisions.DECISION_MODEL, choice)
+        snap = decisions.projected(ticket, base, [arm], ticket.end, claims=True)
+        assert snap.promises[0].status == expected
+
+
+def test_unknown_bills_remain_reserved_across_tickets():
+    ledger = real.Ledger(.01)
+    with pytest.raises(TimeoutError), ledger.reserve(.008):
+        raise TimeoutError
+    with pytest.raises(OverBudget), ledger.reserve(.003):
+        pytest.fail("over budget")
+
+
+def test_paired_results_require_both_models_and_the_exact_baseline(tmp_path):
+    ticket, base = _shadow_ticket()
+    source = tmp_path / "source.json"
+    hashes = {"bundle_sha256": "abc", "labels_sha256": "def"}
+    write(source, hashes | {"runs": [real.saved(base)], "route": real.ROUTE})
+    bundle = {"cases": [_shadow_case()]}
+    labels = {"M1": {"ambiguous": [], "commitments": [{
+        "opening": [{"message_id": "2"}], "owner_side": "company", "action": "location",
+        "deadline": {"kind": "absent", "at": None},
+        "fulfillment": {"state": "fulfilled", "evidence": [{"message_id": "4"}]},
+    }]}}
+    record = hashes | {"shadow_of": digest(source), "shadow_rule": "paired",
+                       "route": real.PAIRED_ROUTE, "runs": [
+                           real.saved(_decision_arm(ticket, base, model))
+                           for model in (decisions.DEFAULT_MODEL, decisions.DECISION_MODEL)]}
+    report = real.report(bundle, labels, record, source)
+    assert "| baseline | 0 / 1" in report and "| both90 | 1 / 1" in report
+    with pytest.raises(ValueError, match="wrong paired"):
+        real.report(bundle, labels, record | {"route": real.ROUTE}, source)
+    record["runs"].pop()
+    with pytest.raises(ValueError, match="incomplete paired"):
+        real.report(bundle, labels, record, source)
+
+
+@pytest.mark.parametrize("response", [{"truncated": True, "answers": {}},
+                                       {"answers": {"q": {"type": "refusal"}}},
+                                       {"answers": {"q": {"choice": "invented"}}}])
+def test_bad_decision_answers_never_count_as_an_abstention(response):
+    client = decisions.decision_client("fake", decisions.DECISION_MODEL)
+    transport = httpx.MockTransport(lambda req: httpx.Response(200, json=response))
+    with httpx.Client(transport=transport) as client.http, pytest.raises(ModelError):
+        client.decide({"sender": "company"}, {"q": {"criteria": {"yes": "", "no": ""}}})
+
+
+def test_a_deepseek_only_approval_cannot_authorize_the_paired_comparison(tmp_path):
+    bundle = {"cases": [case()]}
+    path = tmp_path / "labels"
+    write(path, real.annotation_sheet(bundle, "b"))
+    approval = {"bundle_sha256": "b", "labels_sha256": digest(path), "route": real.ROUTE,
+                "external_inference": True, "approved_by": "test", "max_usd": 1,
+                "rights_and_provider_basis": "test", "estimate": real.paired_estimate(bundle),
+                "shadow_rule": "paired"}
+    with pytest.raises(ValueError, match="clearance"):
+        real.live(bundle, path, "b", approval, 1, tmp_path / "out", tmp_path / "baseline")

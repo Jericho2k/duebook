@@ -1,5 +1,69 @@
 # Results: event memory against the baselines
 
+## Comparing decisions on frozen conversations · 17 December 2026
+
+**Offline stress test only.** No Gemini results are included. These are stored
+synthetic reads and deliberate errors injected into the proposed decision
+comparison. The live reader, reducer, outbox and alerts are unchanged.
+
+| Scenario on 476 tickets | Found / 343 | Missed | Extra breaches | Claim checks | Wrong terminal closures |
+|---|---:|---:|---:|---:|---:|
+| Archived event memory | 336 | 7 | 74 | 118 | 1 |
+| Stored 0013 shadow | 343 | 0 | 27 | 125 | 0 |
+| One reviewer always abstains, the other always accepts | 343 | 0 | 27 | 125 | 0 |
+| Both always accept delivery or confirmation | 46 | 297 | 0 | 74 | 365 |
+| Both always accept an external claim | 47 | 296 | 0 | 448 | 0 |
+
+[Counts by dataset and missed ticket IDs](review/decision-stress.csv).
+The archived product reads predate the latest prompt changes. The stress
+rows start from 0013. An erroneous pair can remove every extra breach while
+also hiding true breaches. **Do not automate suppression on agreement alone.**
+
+Of 27 extra breaches, 15 were unconfirmed claims, 11 concerned fulfilled
+promises and one was a deadline error. Reclassifying the 15 would change the
+type of interruption. It would leave the combined count of 495 final notices
+unchanged. Track all notices and incorrect closures alongside recall.
+
+### Protocol for model comparisons
+
+Use the existing experiment runner with each April set separately because
+ticket IDs repeat between sets. Convert rows with `bench.decisions.april_ticket`.
+These labels describe the terminal outcome. Only score after all messages.
+All messages precede the relevant deadlines. The analysis scored 509 distinct
+ticket and gold deadline pairs through observation. The earlier 510 count was
+based on predicted deadlines. Match the opening message and side one to one,
+preferring equal deadlines. A shared opening still needs an identity check.
+Compare `score_snapshot` on each projection at ticket end and compare each
+expected breach with its matched alert at the expected deadline.
+
+For the forced rows assign the first sentence to every unresolved target,
+choosing delivery by the owing side or confirmation by the recipient. In the
+last row choose a claim instead, subject to the sender check. In the abstention
+row the other reviewer always chooses none. Use `projected(..., claims=True)`.
+Count the two reviewers as a single decision only on agreement about both
+the effect and the exact sentence. Keep disputes, joint claims, activated offers
+and late evidence outside the projection. No projection enters the event log.
+
+For paid tests, pass one `DecisionReview(decision_client(key, model), ledger,
+frozen)` for each of the DeepSeek and Gemini presets to `experiment.run_all`
+with the same tickets, shared capped ledger, frozen trace and a fresh journal.
+Use `variants` to score the control and each model alone, both agreeing, and
+agreement with Gemini assigning at least 0.90 to both choices. Repeat each with
+and without unverified claims moving to manual review. The 0.90 threshold is
+a sensitivity check. Questions about new work are scored separately at message
+level. Neither new openings nor projected completions affect subsequent inputs.
+The [new synthetic set](review/decision-holdout.json) has 24 tickets and 96
+messages with no normalized whole-message overlap against earlier review sets.
+Freeze the candidate before testing it. Require no lost breach at its deadline,
+no added wrong closure, fewer extra alerts and fewer total interruptions.
+
+For masked public data use `real review-status` to count complete reviews and
+deadline judgments. Use `real estimate --paired` and the existing `real run`
+and `real report` commands with a frozen baseline and a separate approval
+naming both providers and shadow rule `paired`. A DeepSeek-only approval
+cannot authorize this comparison. Keep these records local. Model failures
+invalidate the comparison. Never infer breach recall from unreviewed dates.
+
 ## Conversation context under forced errors · 16 December 2026
 
 **A proposed promise can hide an existing breach.** When two checks
