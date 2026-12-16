@@ -1,6 +1,6 @@
 # Test whether a customer contradicts a specific report
 
-Status **Proposed**. No change to production or historical replay.
+Status **Accepted by the owner** on 2026-12-16 for shadow evaluation only. No change to production or historical replay.
 
 ## Context
 
@@ -25,7 +25,7 @@ evaluates company replies and cannot settle a customer's dispute.
    outcome claimed. Compare it with the original promise, the report
    and other live obligations before judging the evidence.
 
-## Proposal
+## Decision
 
 Test option 3 in the benchmark only. Start with a claim the current
 rules admitted. Require a later public customer message on the same

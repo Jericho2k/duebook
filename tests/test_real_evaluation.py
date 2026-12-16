@@ -105,6 +105,7 @@ def test_reviewed_deadline_uses_the_card_at_the_cutoff(result, reported, count):
     case["messages"].append(case["messages"][0] | {"id": "3", "at": reported, "text": text})
     proof = [{"message_id": "3", "quote": text}]
     item = label["commitments"][0]
+    item.update(outcome="external", criterion="Recipient confirms the repair.")
     item["deadline"]["review"] = {"result": result, "evidence": proof}
     item["fulfillment"] = {"state": "fulfilled", "evidence": proof}
     label.update(review="complete", annotator="Reviewer")
@@ -120,6 +121,9 @@ def test_reviewed_deadline_uses_the_card_at_the_cutoff(result, reported, count):
              {"seq": 3, "at": reported, "card": encode(last)}]
     snapshot = from_card(last, replace(cp, seq=3))
     _, metrics, _ = compare(case, label, snapshot, trace)
+    assert metrics["expected_external"] == 1
+    assert metrics["sourced_external"] == (result == "breached")
+    assert compare(case, label, replace(snapshot, promises=()))[1]["expected_external"] == 1
     assert metrics[result] == metrics[count] == 1
     assert metrics["breach_alerts"] == (result == "met")
     assert compare(case, label, snapshot)[1]["unscorable"] == 1
@@ -170,6 +174,11 @@ def test_labeling_page_writes_the_validated_annotation_sheet(tmp_path):
     with pytest.raises(ValueError, match="Enter your name"):
         reopened.save(ticket, ticket | {"review": "complete"})
     updated = ticket | {"annotator": "Reviewer", "review": "complete"}
+    with pytest.raises(ValueError, match="criterion"):
+        reopened.save(ticket, updated)
+    updated = updated | {"commitments": [ticket["commitments"][0] | {
+        "outcome": "external", "criterion": "Recipient confirms the completed repair.",
+    }]}
     reopened.save(ticket, updated)
     assert reviewed(bundle, read(labels_path), digest(bundle_path)) == {"M1": updated}
 
@@ -479,7 +488,9 @@ class _Answers:
         text = self.calls[name] = messages[1]["content"]
         data = json.loads(text.splitlines()[0])
         if name == "obligation_kind":
-            out = {"result": "answer", "quote": data["promise"]}
+            out = {"result": "answer"}
+            if "quote" in schema["required"]:
+                out["quote"] = data["promise"]
         elif name == "answer_subject":
             out = {"result": "unique", "id": "mendeley:2#0", "quote": data["new_message"]}
         else:
@@ -492,7 +503,7 @@ class _Answers:
 
 
 def _arrival(model, *, opening="I'll tell you the kiln location.", reply="Near Bremen.",
-             prior=(), second=None, private=False, check=False):
+             prior=(), second=None, private=False, check=False, rule="0012"):
     ticket = to_ticket(_shadow_case())
     first, source, handoff, question, last = ticket.events
     last = replace(last, text=reply, public=not private)
@@ -512,7 +523,7 @@ def _arrival(model, *, opening="I'll tell you the kiln location.", reply="Near B
     base = reader.run(ticket)
     reader.ledger = real.Ledger(1)
     reader.verifier = reader.reconciler = model
-    run = real.AnswerReview(reader, {ticket.ticket_id: base}).run(ticket)
+    run = real.AnswerReview(reader, {ticket.ticket_id: base}, rule).run(ticket)
     return base, run
 
 
@@ -628,5 +639,101 @@ def test_arrival_report_requires_the_right_approval_and_distinguishes_empty_cove
     with pytest.raises(ValueError, match="invalid paired run"):
         real.report(bundle, labels, record, source)
     text = real.report(bundle, labels, record | {"shadow_rule": "0012"}, source)
+    with pytest.raises(ValueError, match="wrong shadow rule"):
+        real.report(bundle, labels, record | {"shadow_rule": "0013"}, source)
+    assert "Claim reviews | Total" in text
     assert "| On arrival |" in text
     assert "0 / 0" in text and "reply / fulfilled" in text
+
+
+@pytest.mark.parametrize(("kind", "verdict", "expected"), [
+    ("update", Verdict.YES, "fulfilled"),
+    ("update", Verdict.NO, "open"),
+    ("finding", Verdict.YES, "open"),
+    ("external", Verdict.YES, "open"),
+    ("unsure", Verdict.YES, "open"),
+])
+def test_verified_progress_can_supply_only_a_promised_update(kind, verdict, expected):
+    opening = "I'll update you about the investigation."
+    reply = "The lab has isolated the malfunctioning unit."
+    partial = ResolveCommitment("mendeley:2#0", reply, opening, Verification(verdict, reply),
+                                partial=True)
+    model = _Answers(obligation_kind={"result": kind})
+    base, run = _arrival(model, opening=opening, reply=reply, prior=(partial,), rule="0013")
+    assert base.snapshots[-1].promises[0].status == "open"
+    assert run.snapshots[-1].promises[0].status == expected
+    assert run.detail["kinds"]["mendeley:2#0"]["quote"] == opening
+
+
+def _report_review(*, challenge=None, pair_proof=None, veto=False, private=False,
+                   simultaneous=False, observation="The valley invoice was never sent."):
+    from duebook.bench.evidence import _Arrival
+
+    class Judge:
+        def complete_json(self, messages, schema, name="output"):
+            payload = json.loads(messages[1]["content"])
+            if name == "obligation_kind":
+                result = {"result": "external"}
+            elif name == "pair_verdict":
+                assert observation not in str(payload)
+                result = {"verdict": "yes", "evidence_quote": payload["report"]}
+                result.update(pair_proof or {})
+            else:
+                assert payload["customer_observation"] == observation
+                assert len(payload["obligations"]) == 2
+                result = {"result": "contradicted", "id": "R1", "quote": observation}
+                if name == "compatible_reports":
+                    if challenge == "error":
+                        raise ModelError("outage")
+                    result.update(challenge or {})
+            return Completion(result, real.Usage(calls=1), provider="mock")
+
+    ticket = to_ticket(_shadow_case())
+    customer, opening, _, _, report = ticket.events
+    spans = ("send the valley invoice", "the ridge invoice")
+    opening = replace(opening, text="I'll send the valley invoice and the ridge invoice.")
+    report = replace(report, seq=3, text="Both invoices were sent.")
+    denial = replace(customer, seq=4, id="observation", public=not private, text=observation,
+                     at=report.at if simultaneous else report.at.replace(day=5))
+    arrival = _Arrival(Judge(), Judge(), "0013")
+    makes = [MakeCommitment(Party.COMPANY, span, span) for span in spans]
+    start = apply(Card(ticket.ticket_id), customer).card
+    opened = arrival.reduce(start, opening, makes, None).card
+    prior = [ResolveCommitment(opened.commitments[0].id, report.text, spans[0],
+                               Verification(Verdict.NO, report.text))] if veto else []
+    claimed = arrival.reduce(opened, report, prior, None).card
+    after = arrival.reduce(claimed, denial, [], None).card
+    return claimed, after, arrival.reviews
+
+
+def test_a_unique_later_contradiction_retains_three_sources_and_only_reopens_one_item():
+    claimed, after, reviews = _report_review()
+    assert [c.state for c in claimed.commitments] == ["claimed", "claimed"]
+    first, sibling = after.commitments
+    assert first.state == "open" and not first.claim_checked and first.resolution is None
+    assert first.disputes[0].claim == claimed.commitments[0].resolution
+    assert first.disputes[0].denial.event_id == "observation"
+    assert reviews[-1]["opening"] == encode(first.source)
+    assert sibling == claimed.commitments[1]
+
+
+@pytest.mark.parametrize("options", [
+    {"challenge": {"id": "R2"}}, {"challenge": {"quote": "never sent"}},
+    {"challenge": {"result": "compatible"}}, {"challenge": {"result": "unknown"}},
+    {"challenge": "error"}, {"private": True}, {"simultaneous": True},
+])
+def test_contradiction_requires_compatible_sources_and_two_matching_reviews(options):
+    claimed, after, _ = _report_review(**options)
+    assert [c.state for c in after.commitments] == ["claimed", "claimed"]
+    assert after.commitments == claimed.commitments
+
+
+@pytest.mark.parametrize("options", [
+    {"pair_proof": {"evidence_quote": "Both invoices"}},
+    {"pair_proof": {"verdict": "no"}}, {"veto": True},
+])
+def test_collective_review_requires_the_full_report_and_preserves_a_veto(options):
+    claimed, _, reviews = _report_review(**options)
+    assert [c.state for c in claimed.commitments] == ["open", "open"]
+    if options.get("veto"):
+        assert not reviews

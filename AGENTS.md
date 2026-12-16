@@ -54,7 +54,8 @@ debtor report can support two separate claims, in
 comparison of review timing and earlier request evidence is covered by
 [decision 0011](docs/decisions/0011-promise-evidence.md). The benchmark-only check of the
 subject and kind of delivery on arrival is covered by
-[decision 0012](docs/decisions/0012-subject-and-delivery.md).
+[decision 0012](docs/decisions/0012-subject-and-delivery.md). Testing contradictions of a specific
+report in shadow is covered by [decision 0013](docs/decisions/0013-disputed-reports.md).
 
 If a task cannot be done well within these rules, do not change them. Do the
 part that fits, and write the proposed change as a decision record in

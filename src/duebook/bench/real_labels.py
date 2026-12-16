@@ -13,6 +13,7 @@ from .real_sources import instant, source_messages, to_ticket
 from .result import PromiseStatus
 from .score import Counts, alerted_at, match, same_deadline
 
+OUTCOMES = ("update", "answer", "finding", "artifact", "external", "unsure")
 STATES = {"open_observed", "claimed", "fulfilled", "cancelled", "superseded", "unknown"}
 UNCLEAR = {"identity", "ownership", "conditional", "other"}
 DRAFT_ANNOTATOR = "codex-gpt"
@@ -65,6 +66,13 @@ def validate(case, label):
             and c["owner_actor_id"] not in actors
         ):
             raise ValueError(f"invalid commitment identity or owner for {case['id']}")
+        # Legacy drafts predate explicit acceptance criteria. Never infer them from predictions.
+        if ("outcome" in c or "criterion" in c) and (
+            c.get("outcome") not in OUTCOMES or not isinstance(c.get("criterion"), str)
+            or not c["criterion"].strip()
+            or c["outcome"] == "unsure" and c["fulfillment"]["state"] != "unknown"
+        ):
+            raise ValueError(f"invalid outcome or acceptance criterion for {case['id']}")
         keys.add(c["id"])
         evidence(c["opening"])
         first = messages[c["opening"][0]["message_id"]][0]
@@ -96,6 +104,8 @@ def validate(case, label):
         if state not in STATES or state != "unknown" and not source:
             raise ValueError(f"invalid fulfillment for {case['id']}")
         evidence(source, first)
+        if c.get("outcome") and state in ("fulfilled", "claimed"):
+            evidence(source, first + 1)
     for item in label["ambiguous"]:
         if item["kind"] not in UNCLEAR or not item["evidence"] or not item["note"].strip():
             raise ValueError(f"invalid ambiguity for {case['id']}")
@@ -174,6 +184,10 @@ def compare(case, label, snapshot, trace=()):
     # which action was due, even if a predicted date happens to match.
     overdue = set()
     for g in gold:
+        c = labels[id(g)]
+        if ("outcome" in c and label.get("review") == "complete"
+                and c["fulfillment"]["state"] == "fulfilled"):
+            counts["expected_" + c["outcome"]] += 1
         if g.due_at is None:
             continue
         if gold_anchors[g.seq, g.owner.side] > 1:
@@ -191,6 +205,9 @@ def compare(case, label, snapshot, trace=()):
     for p in snapshot.promises:
         if alerted_at(p, snapshot.checkpoint):
             counts["breach_alerts"] += 1
+        if (p.status is PromiseStatus.CLAIMED and p.claim_check_at
+                and p.claim_check_at <= snapshot.checkpoint.at):
+            counts["claim_reviews"] += 1
 
     def error(kind, *seqs):
         errors.append((kind, tuple(dict.fromkeys(seq for seq in seqs if seq is not None))))
@@ -245,6 +262,8 @@ def compare(case, label, snapshot, trace=()):
             counts["status_right"] += 1
             if p.status == PromiseStatus.FULFILLED and p.closed_seq in source:
                 counts["fulfilled_with_evidence"] += 1
+                if "outcome" in c and label.get("review") == "complete":
+                    counts["sourced_" + c["outcome"]] += 1
             if p.status != PromiseStatus.OPEN and p.closed_seq not in source:
                 error("wrong_or_missing_closing_evidence", g.seq, p.closed_seq, *source)
         elif p.status == PromiseStatus.FULFILLED:

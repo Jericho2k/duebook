@@ -20,14 +20,14 @@ from .evidence import AnswerReview, EvidenceReview
 from .experiment import make_methods, run_all, run_of, saved
 from .meter import Ledger
 from .methods import Recorded
-from .real_labels import compare, index_labels, reviewed, validate
+from .real_labels import OUTCOMES, compare, index_labels, reviewed, validate
 from .real_mendeley import prepare as prepare_mendeley
 from .real_sources import read, read_frozen, source_messages, to_ticket, write
 from .result import checkpoints, snapshot_of
 from .score import Counts
 
 ROUTE = "OpenRouter / DeepInfra FP8 / " + DEFAULT_MODEL
-SHADOW = {"0011": EvidenceReview, "0012": AnswerReview}
+SHADOW = {"0011": EvidenceReview, "0012": AnswerReview, "0013": AnswerReview}
 CALENDAR = WorkCalendar(ZoneInfo("Asia/Amman"), frozenset({6, 0, 1, 2, 3}))
 
 
@@ -181,7 +181,8 @@ def live(bundle, labels_path, bundle_sha, approval, max_usd, out, baseline=None)
     ledger = Ledger(max_usd, PRICES[DEFAULT_MODEL])
     method = private_method(ledger)
     if baseline:
-        method = SHADOW[rule](method, frozen)
+        method = (AnswerReview(method, frozen, rule) if SHADOW[rule] is AnswerReview
+                  else EvidenceReview(method, frozen))
     started = time.perf_counter()
     runs = run_all([method], [to_ticket(c) for c in bundle["cases"]], 1, journal=journal)
     write(
@@ -231,6 +232,8 @@ def _shadow_report(bundle, labels, record, baseline):
             raise ValueError(f"failed or invalid paired run for {key}")
         arms = {"Frozen": before.snapshots}
         if method is AnswerReview:
+            if run.detail.get("rule", "0012") != record["shadow_rule"]:
+                raise ValueError("wrong shadow rule in trace")
             arms["On arrival"] = run.snapshots
         else:
             arms["Checkpoint"] = run.snapshots
@@ -245,7 +248,8 @@ def _shadow_report(bundle, labels, record, baseline):
             scores[name].update(missed=score.fn, extra=score.fp)
         if method is AnswerReview:
             stages.update("opening / " + x["result"] for x in run.detail["kinds"].values())
-            stages.update("reply / " + x["decision"] for x in run.detail["reviews"])
+            stages.update(x.get("stage", "reply") + " / " + x["decision"]
+                          for x in run.detail["reviews"])
             continue
         links.update(x["result"] for x in run.detail["links"].values())
         for row in run.detail["reviews"]:
@@ -264,7 +268,8 @@ def _shadow_report(bundle, labels, record, baseline):
     table = [
         f"| {name} | {m['missed']} / {m['extra']} | {m['status_right']} / {m['status_judged']} "
         f"| {m['fulfilled_with_evidence']} | {m['unsupported_fulfillment']} "
-        f"| {m['wrong_or_missing_closing_evidence']} | {m['breach_alerts']} |"
+        f"| {m['wrong_or_missing_closing_evidence']} | {m['breach_alerts']} "
+        f"| {m['claim_reviews']} | {m['claim_reviews'] + m['breach_alerts']} |"
         for name, m in scores.items()
     ]
     notes = ["Only checkpoint outcomes can change. Deadline results above use the frozen trace.",
@@ -283,8 +288,13 @@ def _shadow_report(bundle, labels, record, baseline):
         "Final states exclude ambiguous, unmatched and unknown outcomes. "
         "Check the cited message separately even when a state agrees.", "",
         "| Arm | Missed / extra openings | Correct states | Right fulfillment and source "
-        "| Unsupported fulfillments | Wrong evidence | Final breaches |",
-        "| --- | ---: | ---: | ---: | ---: | ---: | ---: |", *table, "",
+        "| Unsupported fulfillments | Wrong evidence | Final breaches | Claim reviews | Total |",
+        "| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |", *table, "",
+        "Totals count breach and claim notices at the final observation, excluding reminders "
+        "and delivery attempts.", "",
+        *(f"{name} · {kind} with the reviewed source — "
+          f"{m['sourced_' + kind]} / {m['expected_' + kind]}."
+          for name, m in scores.items() for kind in OUTCOMES if m["expected_" + kind]),
         f"Incremental cost ${record['spend_usd']:.5f} in {record['wall_seconds']:.1f} seconds "
         f"for {len(paired)} tickets and {sum(r.usage.calls for r in paired.values())} calls.",
         notes[1],

@@ -7,6 +7,26 @@ outputs, scores and draft labels hidden from the reviewer. To start the
 local editor, run `python scripts/label.py "$p/bundle.json" "$p/independent-review.json"`.
 The editor starts blank if that file does not exist.
 
+For each promise, read the opening first. Record the minimum evidence that
+would satisfy it in your own words. Use the same criterion even when you
+know how the thread ended.
+
+| What was promised | Evidence needed |
+| --- | --- |
+| Update | New, concrete status about the issue. The underlying work can remain open. |
+| Answer | The actual fact or response requested, for the right object. |
+| Finding | A conclusion from the investigation, even a negative one. |
+| Artifact | The promised item itself in the specified channel. |
+| External | Confirmation from the recipient or system of record. A work report alone is a claim. |
+| Unsure | Explain the ambiguity and leave fulfillment unknown. |
+
+A greeting, request for details or another promise alone does not deliver
+an update. Cite a later message for a claim or fulfillment. When a customer
+contradicts a report, distinguish an unchanged state from failure after an
+initial success. Check each item in a collective report separately.
+Legacy labels without a criterion remain readable. The editor requires a
+criterion and outcome before marking a new review complete.
+
 For each exact company deadline, record the final outcome separately
 from what happened by the cutoff. Quote evidence of delivery by the
 deadline for **met** or evidence at or after the cutoff that work was
@@ -200,3 +220,15 @@ a single matched obligation once if a positive full resolution on a
 labelled proof message failed the overlap or rival check. It excludes
 progress, disputes, uncertain verdicts and shared openings. Matching the
 source message does not establish that the quoted passage is sufficient.
+
+## On-arrival comparisons
+
+For the same commands above, set `shadow_rule` in the scoped approval to
+`0012` for answer review or `0013` for outcome, collective report and
+dispute review. The source hash must still match. These comparisons replay
+the frozen proposals and checks in order. The alternate trace supplies
+the card at the deadline. The report counts breaches and unconfirmed
+claims separately and together at the final observation. These are
+potential notices, excluding reminders and retries. The reviewed
+fulfillment denominator includes missed openings. Shared openings cannot
+earn source credit from a guess about which action was delivered.

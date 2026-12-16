@@ -8,7 +8,7 @@ from pathlib import Path
 from stat import S_IWUSR
 
 from duebook.bench.real import annotation_sheet
-from duebook.bench.real_labels import DRAFT_ANNOTATOR, STATES, UNCLEAR, validate
+from duebook.bench.real_labels import DRAFT_ANNOTATOR, OUTCOMES, STATES, UNCLEAR, validate
 from duebook.bench.real_sources import digest, read_frozen, write
 
 PAGE = r"""<!doctype html>
@@ -53,6 +53,11 @@ PAGE = r"""<!doctype html>
   <fieldset>
     <legend>Promise</legend>
     <label>Action <input class="action" required></label>
+    <label>What was promised? <select class="outcome-type"></select></label>
+    <label>What would count as keeping it? <textarea class="criterion" rows="2"></textarea></label>
+    <small>Judge this from the opening. A new status can satisfy an update. A finding needs
+    a result. An artifact must be present. A report of external work is only a claim.
+    If unsure, leave the state unknown.</small>
     <label>Owing side
       <select class="side"><option>company</option><option>customer</option></select></label>
     <label>Owner actor ID, if known <input class="actor"></label>
@@ -173,6 +178,8 @@ function entry(container, kind, value) {
   if (kind === "commitment") {
     item.dataset.id = value.id;
     const action = field("action", value.action);
+    const type = field("outcome-type", value.outcome || "", ["", ...data.outcomes]);
+    const criterion = field("criterion", value.criterion || "");
     const side = field("side", value.owner_side);
     const actor = field("actor", value.owner_actor_id || "");
     const opening = quotes("opening", value.opening.length ? value.opening : [{}]);
@@ -188,6 +195,7 @@ function entry(container, kind, value) {
     item.read = () => ({
       id: value.id, action: action(), owner_side: side(), owner_actor_id: actor() || null,
       opening: opening(),
+      ...(type() || criterion() ? {outcome: type(), criterion: criterion()} : {}),
       deadline: {kind: deadline(), at: deadline() === "exact" ? at() : null,
                  evidence: dueEvidence(), ...(note() ? {note: note()} : {}),
                  ...(timing() === "unknown" ? {} :
@@ -351,6 +359,7 @@ class Labels:
             ],
             "labels": self.sheet,
             "states": sorted(STATES),
+            "outcomes": OUTCOMES,
             "unclear": sorted(UNCLEAR),
             "draft_annotator": DRAFT_ANNOTATOR,
         }
@@ -366,6 +375,10 @@ class Labels:
             raise ValueError("Invalid thread review.")
         if ticket["review"] == "complete" and ticket["annotator"].strip() in ("", DRAFT_ANNOTATOR):
             raise ValueError("Enter your name before marking the thread reviewed.")
+        if ticket["review"] == "complete" and any(
+            "outcome" not in c for c in ticket["commitments"]
+        ):
+            raise ValueError("Choose an outcome and write a criterion for every promise.")
         validate(case, ticket)
         updated = self.sheet["tickets"].copy()
         updated[index] = ticket

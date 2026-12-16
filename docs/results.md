@@ -1,5 +1,101 @@
 # Results: event memory against the baselines
 
+## Reports, disputes and promised updates · 16 December 2026
+
+**Keep this candidate in shadow.** It recovered the disputed breaches in
+the earlier evaluation. It still raised three unnecessary breaches on
+16 new tickets. Most of the improvement changes what an agent is asked
+to check. The reduction in the number of checks is much smaller.
+
+| Same 436 synthetic tickets | Frozen reads | 0012 | 0013 |
+| --- | ---: | ---: | ---: |
+| Breaches found out of 317 | 313 | 315 | 317 |
+| Extra breaches | 62 | 37 | 19 |
+| Expected claim reviews raised out of 123 | 99 | 99 | 113 |
+| Extra claim reviews | 9 | 7 | 5 |
+| Total final breach and review notices | 483 | 458 | 454 |
+| Wrong terminal closures | 1 | 0 | 0 |
+| Correct final states out of 590 | 512 | 540 | 560 |
+| Correct at both handoff and end | 364 | 392 | 405 |
+
+[Counts by set and failing ticket IDs](review/report-outcomes.csv).
+Counts are for commitments. A claim review when a breach was owed is
+both a miss and an extra review. Total notices count both kinds once
+at the last observation, without reminders, retries or earlier notices
+later withdrawn. They do not measure actual interruptions. Whole-ticket
+credit requires correct openings, dates, states and notices at the scored
+checkpoints and no unread message. Three openings were still missing and
+one extra in the 436. All methods use the same frozen reader output.
+
+### What changed
+
+- [0013](decisions/0013-disputed-reports.md) compares a later public
+  customer observation against the report, original promise and rivals.
+  A second call tries to reconcile the statements without seeing the
+  first answer. Both must identify the same single claim and provide
+  the literal observation. The source of all three statements survives.
+  The first prompt returned unknown on MX09 and OH10 and missed both.
+  Separating the reported result from the promise and asking explicitly
+  about compatibility recovered both at their deadlines.
+- For [0009](decisions/0009-joint-claims.md), show the complete opening
+  and public history alongside the two spans. A shared verb can govern
+  both objects. Preserve individual vetoes. Eight reports accounted for
+  14 fewer extra breaches and 14 more correct reviews. The frozen trace
+  stores admitted joint proposals and individual readings, so it cannot
+  establish why an earlier pair call returned no joint proposal.
+- For [0012](decisions/0012-subject-and-delivery.md), classify the
+  already grounded opening span in context. A verified progress report
+  can deliver a promised status update if independently verified as such.
+  It cannot supply a missing conclusion or prove external performance.
+  Q15 and OH03 regressed from 0012. A promise to send a price or directions
+  was classified as external, so the actual answer was skipped. Of the 19
+  remaining extra breaches, nine should have been reviews, nine concerned
+  fulfilled promises and one concerned the deadline in S07.
+
+### Two new bilingual sets
+
+| Set and arm | Found | Extra breaches | Reviews raised | Correct states | Correct tickets |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| [24 development](review/report-evidence.json), frozen | 13/15 | 7 | 7 | 17/30 | 13/24 |
+| Same cases, 0013 | 15/15 | 5 | 5 | 23/30 | 19/24 |
+| [16 post-freeze](review/report-holdout.json), frozen | 10/11 | 5 | 3 | 12/19 | 10/16 |
+| Same cases, 0013 | 11/11 | 3 | 2 | 16/19 | 14/16 |
+
+The first shadow pass on the 24 missed both disputed moves and raised
+six extra breaches. After revision, RE09 and RE10 were recovered and RE22
+supplied the promised update. On the untouched 16, RH02 was recovered.
+RH06 was read as a finding and an earlier veto blocked a production
+status update. On RH11 one individual veto prevented the collective
+report from supporting either receipt. All three false breaches matter
+to an agent. The latter two should have been claim reviews. No wrong
+terminal closures or erroneous new reopenings were observed. On both
+new sets, detection at each expected breach deadline agreed with final
+detection. All messages arrived before the deadlines. Late delivery and
+recurrence after a real alert still need separate testing.
+
+### Reproduction and limits
+
+Use the April ticket construction below, one set at a time. Hand over
+before the first b message in the new sets. Their 170 messages had no
+whole-message overlap with earlier review JSON after normalization.
+Use the same experiment runner and frozen event memory with
+`AnswerReview(method, frozen, rule="0013")`. Checkpoints and proposals
+are validated before inference. The final comparison recomputed the
+shadow judgments for all 436 earlier and 24 development tickets. The
+16 post-freeze tickets were then run once. All 476 alternate card
+traces were reproduced offline from saved judgments.
+
+On the 436, the final pass used 1,029 additional calls and $0.04639.
+On the 24 and 16, the final shadow checks took 56 and 37 additional
+calls respectively. Total synthetic spend including development,
+the controlled replay of revised checks and new baseline reads was
+$0.14522. One occupied journal name stopped the final run after 60
+cases. The remaining sets used new journals without repeating those 60.
+These are implementer-labelled challenges with a single model and
+provider. The first 460 informed development. The last 16 are too small
+to estimate deployment risk. Independent labels and the
+[0007 release checks](decisions/0007-promise-reconciliation.md) remain open.
+
 ## Subject and delivery on arrival · 15 December 2026
 
 [Decision 0012](decisions/0012-subject-and-delivery.md) is a shadow
@@ -49,7 +145,7 @@ correct fulfillment with the expected message rose from 2 to 21 of 28,
   In OH10 the keys are still issued at the original location. The reader
   and verifier recognized both disputes. The reducer rejected the first
   denial's wording and the second denial's short evidence span. Each
-  produced a claim review instead of a breach. See [proposal
+  produced a claim review instead of a breach. See [decision
   0013](decisions/0013-disputed-reports.md). MX08 retained an uncertain
   verdict and OH20's directions were missed by the subject reviewer.
 

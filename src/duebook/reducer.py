@@ -744,10 +744,14 @@ def _record_update(card: Card, event: MessagePosted, c: Commitment | None,
         return card, [Reason.UNGROUNDED]
     if negative_result:
         source = replace(source, quote=evidence)
+    return _reopen(card, c, Dispute(c.resolution, source)), []
+
+
+def _reopen(card: Card, c: Commitment, dispute: Dispute) -> Card:
     return _put_commitment(card, replace(
         c, state=CommitmentState.OPEN, claimed_at=None, claim_checked=False,
-        resolution=None, joint_with=None, disputes=(*c.disputes, Dispute(c.resolution, source)),
-    )), []
+        resolution=None, joint_with=None, disputes=(*c.disputes, dispute),
+    ))
 
 
 def joint_candidate(card: Card, event: MessagePosted) -> ClaimPair | None:
