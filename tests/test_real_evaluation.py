@@ -19,7 +19,7 @@ from duebook.extract.client import Completion, ModelError
 from duebook.proposals import MakeCommitment, ResolveCommitment, Verdict, Verification
 from duebook.reducer import RULES, replay
 from duebook.store import promise_check
-from duebook.store.codec import encode
+from duebook.store.codec import decode_card, encode
 from duebook.temporal import DayRef
 from scripts.label import Labels
 
@@ -50,7 +50,9 @@ def test_unknown_fulfillment_is_unjudged_and_quotes_must_be_verbatim():
     (check,) = checkpoints(to_ticket(conversation))
     snap = Snapshot(check, (Promise(Side.COMPANY, 2, "check", None, PromiseStatus.FULFILLED),))
     counts, metrics, errors = compare(conversation, label, snap)
-    assert counts.tp == 1 and metrics == {"excluded_anchors": 0, "fulfillment_unknown": 1}
+    assert counts.tp == 1 and metrics == {
+        "excluded_anchors": 0, "fulfillment_unknown": 1, "unverified_fulfillments": 1,
+    }
     assert errors == []
     label["commitments"][0]["fulfillment"] = {
         "state": "open_observed", "evidence": label["commitments"][0]["opening"].copy()
@@ -300,7 +302,6 @@ def test_mendeley_rebuilds_public_boundaries_and_keeps_uncertain_roles_local(tmp
 
 def test_zero_call_replay_records_each_event_without_changing_v1_checkpoints(tmp_path, monkeypatch):
     from duebook.extract.client import ChatClient
-    from duebook.store.codec import decode_card
 
     def reject_call(*args, **kwargs):
         pytest.fail("offline path called the model")
@@ -1119,3 +1120,72 @@ def test_a_deepseek_only_approval_cannot_authorize_the_paired_comparison(tmp_pat
                 "shadow_rule": "paired"}
     with pytest.raises(ValueError, match="clearance"):
         real.live(bundle, path, "b", approval, 1, tmp_path / "out", tmp_path / "baseline")
+
+
+def test_bad_last_ticket_stops_the_entire_decision_batch_before_spending():
+    ticket, base = _shadow_ticket()
+    other = replace(ticket, ticket_id="bad")
+    client = decisions.decision_client("fake", decisions.DECISION_MODEL)
+    calls = []
+    review = decisions.DecisionReview(client, real.Ledger(.1), {
+        ticket.ticket_id: base, other.ticket_id: replace(base, ticket_id="bad"),
+    })
+    with (
+        httpx.Client(transport=httpx.MockTransport(calls.append)) as client.http,
+        pytest.raises(ValueError, match="invalid frame"),
+    ):
+        real.run_all([review], [ticket, other], 2)
+    assert not calls
+
+
+def test_replay_rejects_changed_questions_targets_and_unusable_answers():
+    ticket, base = _shadow_ticket()
+    arm = _decision_arm(ticket, base, decisions.DECISION_MODEL)
+    rows = arm.detail["decisions"]
+    last = rows[-1]
+    answers = last["answers"]
+    for change in ({"ids": {"P1": "other"}}, {"input_sha256": "stale"}, {"answers": {}},
+                   {"answers": answers | {"link_P1": {"choice": "S9"}}},
+                   {"answers": answers | {"effect_P1": {"choice": "delivered"}}}):
+        broken = replace(arm, detail={"decisions": [*rows[:-1], last | change]})
+        with pytest.raises(ValueError):
+            decisions.validate_inputs(ticket, base, broken)
+
+
+def test_one_sentence_cannot_silently_discharge_two_independent_targets():
+    ticket, base = _shadow_ticket()
+    arm = _decision_arm(ticket, base, decisions.DECISION_MODEL)
+    card = decode_card(base.detail["event_trace"][-1]["card"])
+    (first,) = card.commitments
+    other = replace(first, id="second")
+    card = replace(card, commitments=(first, other))
+    proof = dict.fromkeys((first.id, other.id), ("delivered", 5, "S1"))
+    holds = decisions._primary_holds(ticket, card, proof, arm, ticket.end, False)
+    assert holds == {first.id: "shared proof", other.id: "shared proof"}
+
+
+def test_gemini_can_judge_independently_but_a_possible_bundle_is_a_separate_check():
+    ticket, base = _shadow_ticket()
+    a = _decision_arm(ticket, base, decisions.DEFAULT_MODEL, "progress")
+    b = _decision_arm(ticket, base, decisions.DECISION_MODEL)
+    b.detail["decisions"][1]["answers"]["S1"] = {
+        "type": "choice", "choice": "several", "probabilities": {"several": .9}
+    }
+    arms = dict(decisions.variants(ticket, base, a, b, ticket.end))
+    assert arms["gemini_unique"].promises[0].closed_seq == 5
+    assert arms["gemini_strict"] == arms["baseline"] == arms["both"]
+
+
+def test_an_unlabelled_fulfillment_is_counted_even_if_the_judged_subset_is_perfect():
+    conversation, label, cp, promise = overdue_case("repair")
+    extra = replace(promise, seq=1, status=PromiseStatus.FULFILLED)
+    _, metrics, _ = compare(conversation, label, Snapshot(cp, (promise, extra)))
+    assert metrics["status_right"] == metrics["status_judged"] == 1
+    assert metrics["unverified_fulfillments"] == 1
+
+
+def test_last_frame_cannot_introduce_an_unquoted_target_after_the_final_question():
+    ticket, base = _shadow_ticket()
+    base.detail["event_trace"][-1]["card"]["commitments"][0]["source"]["quote"] = "invented"
+    with pytest.raises(ValueError, match="invalid opening source"):
+        decisions.validate_inputs(ticket, base)

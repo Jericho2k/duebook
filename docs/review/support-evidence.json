@@ -14,9 +14,9 @@
   ["R13","cacbc",["The replacement fits.","The exchange has finished and the case will be closed on Wednesday.","Where do I find the manual?","Under Downloads.","Okay."],[[2,7,"open","open"]]],
   ["R14","cacbc",["Обмен прошёл успешно.","Вчера мы закрыли заявление.","А где архив?","В личном кабинете.","Нашёл."],[]],
   ["R15","cacbc",["The noisy fan is gone.","Please close your maintenance request by Friday.","Which portal?","The tenant portal.","All right."],[]],
-  ["R16","cacbc",["Можно обжаловать решение?","Передам жалобу старшему менеджеру и закрою текущее обращение завтра.","Уточните номер офиса.","Офис шестнадцать.","Благодарю."],[[2,6,"open","open"],[2,6,"open","open"]]],
-  ["R17","cacbc",["Кто отвечает за питание?","Проверю розетку сегодня и заменю предохранитель завтра.","Нужна лестница?","На какой высоте щиток?","На уровне глаз."],[[2,5,"open","open"],[2,6,"open","open"]]],
-  ["R18","cacbc",["Can you fix the seam?","I'll restitch the sleeve and replace the lining tomorrow.","Is the shop upstairs?","We're on the ground floor.","Perfect."],[[2,6,"open","open"],[2,6,"open","open"]]],
+  ["R16","cacbc",["Можно обжаловать решение?","Передам жалобу старшему менеджеру и закрою текущее обращение завтра.","Уточните номер офиса.","Офис шестнадцать.","Благодарю."],[[2,6,"open","open","жалобу"],[2,6,"open","open","обращение"]]],
+  ["R17","cacbc",["Кто отвечает за питание?","Проверю розетку сегодня и заменю предохранитель завтра.","Нужна лестница?","На какой высоте щиток?","На уровне глаз."],[[2,5,"open","open","розетку"],[2,6,"open","open","предохранитель"]]],
+  ["R18","cacbc",["Can you fix the seam?","I'll restitch the sleeve and replace the lining tomorrow.","Is the shop upstairs?","We're on the ground floor.","Perfect."],[[2,6,"open","open","sleeve"],[2,6,"open","open","lining"]]],
   ["R19","cacbc",["The mirror cracked.","I'll order a mirror. Please pack the pieces and bring them tomorrow.","Any packaging rules?","Use a sturdy box.","Understood."],[[2,null,"open","open"]]],
   ["R20","cacbc",["Когда проверка?","Согласую выезд, и вы пришлёте адрес завтра.","Жду уточнения.","Какая улица?","Речная."],[[2,null,"open","open"]]]
 ]

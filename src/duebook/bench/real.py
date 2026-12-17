@@ -424,7 +424,8 @@ def _paired_report(bundle, labels, record, baseline):
     control = {r["ticket"]: run_of(r) for r in original["runs"]}
     arms = {(r["ticket"], r["method"]): run_of(r) for r in record["runs"]}
     expected = {(key, method) for key in labels for method in ("deepseek", "gemini")}
-    if (set(control) != set(labels) or set(arms) != expected or len(arms) != len(record["runs"])
+    if (set(control) != set(labels) or len(control) != len(original["runs"])
+            or set(arms) != expected or len(arms) != len(record["runs"])
             or any(r.failure for r in (*arms.values(), *control.values()))):
         raise ValueError("incomplete paired comparison")
     counts, openings = defaultdict(Counter), defaultdict(Counter)
@@ -447,10 +448,13 @@ def _paired_report(bundle, labels, record, baseline):
         "## Paired projections on frozen reads", "",
         "Provisional unless independently reviewed. Final notice counts cannot establish "
         "deadline recall. Openings count source messages, including shared actions once.", "",
-        "| Arm | Proof / expected | Unsupported fulfillments | Breaches | Claim checks |",
-        "|---|---:|---:|---:|---:|",
+        "Unverified means that a proposed fulfillment lacks a unique, known reference "
+        "outcome. Unsupported means the reference contradicts fulfillment.", "",
+        "| Arm | Proof / expected | Unsupported | Unverified | Breaches | Claim checks |",
+        "|---|---:|---:|---:|---:|---:|",
         *(f"| {name} | {m['fulfilled_with_evidence']} / {m['expected_fulfillments']} | "
-          f"{m['unsupported_fulfillment']} | {m['breach_alerts']} | {m['claim_reviews']} |"
+          f"{m['unsupported_fulfillment']} | {m['unverified_fulfillments']} | "
+          f"{m['breach_alerts']} | {m['claim_reviews']} |"
           for name, m in counts.items()), "",
         "| Opening messages | Found | Extra | Missed |", "|---|---:|---:|---:|",
         *(f"| {name} | {m['hits']} | {m['extra']} | {m['missed']} |"

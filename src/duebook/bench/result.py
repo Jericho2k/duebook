@@ -16,9 +16,8 @@ baselines produce one from a model's JSON. Nothing in the scorer knows which
 method it is looking at.
 
 Every item carries the seq of the message it rests on. A promise is
-identified by that message and the side that owes it — the wording of the
-action is free text and is never compared, so a method is not rewarded or
-punished for paraphrasing.
+identified by message and owing side. Shared openings also need an
+individual source span to distinguish their actions.
 """
 
 from __future__ import annotations
@@ -71,6 +70,7 @@ class Promise:
     activated_seq: int | None = None
     #: When the method asks a person to check a claim not confirmed (decision 0006).
     claim_check_at: datetime | None = None
+    source_quote: str = ""
 
 
 @dataclass(frozen=True, slots=True)
@@ -196,6 +196,7 @@ def from_card(
             suggested=tuple(s.source.seq for s in c.suggestions),
             activated_seq=c.activated_by.seq if c.activated_by else None,
             claim_check_at=claim_check_at(c, policy),
+            source_quote=c.source.quote,
         )
         for c in card.commitments
     )
@@ -234,7 +235,7 @@ def snapshot_of(raw: dict) -> Snapshot:
         Promise(Side(p["side"]), p["seq"], p["action"], when(p["due_at"]),
                 PromiseStatus(p["status"]), p["alertable"], p.get("closed_seq"),
                 tuple(p.get("suggested", ())), p.get("activated_seq"),
-                when(p.get("claim_check_at")))
+                when(p.get("claim_check_at")), p.get("source_quote", ""))
         for p in raw["promises"]
     )  # fmt: skip
     return Snapshot(

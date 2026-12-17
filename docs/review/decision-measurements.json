@@ -1,5 +1,5 @@
 {
-  "commit": "0f1fe38c7371f3fbf5040daf435af28599de6054",
+  "model_run_commit": "0f1fe38c7371f3fbf5040daf435af28599de6054",
   "synthetic_route_checks_usd": 0.00012772,
   "development": {
     "deepseek": {
@@ -19,16 +19,17 @@
       "p95_seconds": 0.54161
     },
     "multiple_actions": {"multiple": 138, "deepseek_multi_hit": 63, "gemini_multi_hit": 105, "single": 363, "gemini_multi_extra": 5, "deepseek_multi_extra": 0},
-    "reverse_label_order": {"hit": 331, "extra": 20, "miss": 12},
-    "order_sensitive_tickets": [["april-handoffs", "S02"], ["april-handoffs", "S05"], ["april-handoffs", "S09"], ["delivery-denials", "X01"], ["delivery-denials", "X02"], ["delivery-denials", "X03"], ["delivery-denials", "X04"], ["delivery-denials", "X07"], ["delivery-denials", "X13"], ["delivery-denials", "X14"], ["delivery-controls", "V04"], ["delivery-controls", "V07"]],
+    "reverse_label_order": {"hit": 343, "extra": 8, "miss": 0},
+    "order_sensitive_tickets": [],
+    "offline_replay": {"deadline_pairs": 509, "permutation_checks": 32505, "tickets": 476},
     "additional_projections": {
-      "gemini0.5": {"tickets": 476, "true": 343, "extra": 8, "reviews": 132, "exact": 627, "interruptions": 483, "claim": 4, "expected_at": 343, "other": 1, "fulfilled": 3},
-      "gemini0.7": {"tickets": 476, "true": 343, "extra": 13, "reviews": 129, "exact": 620, "interruptions": 485, "claim": 8, "expected_at": 343, "other": 1, "fulfilled": 4},
-      "gemini0.9": {"tickets": 476, "true": 343, "extra": 25, "reviews": 126, "exact": 606, "interruptions": 494, "claim": 13, "expected_at": 343, "fulfilled": 11, "other": 1},
-      "gemini_dispute_veto": {"tickets": 476, "true": 343, "extra": 8, "reviews": 132, "exact": 627, "interruptions": 483, "claim": 4, "expected_at": 343, "other": 1, "fulfilled": 3},
-      "require both for claimed": {"tickets": 476, "true": 343, "extra": 11, "reviews": 129, "exact": 624, "interruptions": 483, "claim": 7, "expected_at": 343, "other": 1, "fulfilled": 3},
-      "require both for fulfilled": {"tickets": 476, "true": 343, "extra": 8, "reviews": 134, "exact": 625, "interruptions": 485, "claim": 4, "expected_at": 343, "other": 1, "fulfilled": 3},
-      "check_unlinked": {"tickets": 476, "true": 343, "extra": 5, "reviews": 135, "exact": 630, "interruptions": 483, "expected_at": 343, "claim": 1, "other": 1, "fulfilled": 3}
+      "gemini0.5": {"tickets": 476, "true": 343, "extra": 8, "reviews": 132, "exact": 625, "interruptions": 483, "claim": 4, "expected_at": 343, "other": 1, "fulfilled": 3},
+      "gemini0.7": {"tickets": 476, "true": 343, "extra": 13, "reviews": 129, "exact": 618, "interruptions": 485, "claim": 8, "expected_at": 343, "other": 1, "fulfilled": 4},
+      "gemini0.9": {"tickets": 476, "true": 343, "extra": 25, "reviews": 126, "exact": 604, "interruptions": 494, "claim": 13, "expected_at": 343, "fulfilled": 11, "other": 1},
+      "gemini_dispute_veto": {"tickets": 476, "true": 343, "extra": 8, "reviews": 132, "exact": 625, "interruptions": 483, "claim": 4, "expected_at": 343, "other": 1, "fulfilled": 3},
+      "require both for claimed": {"tickets": 476, "true": 343, "extra": 11, "reviews": 129, "exact": 622, "interruptions": 483, "claim": 7, "expected_at": 343, "other": 1, "fulfilled": 3},
+      "require both for fulfilled": {"tickets": 476, "true": 343, "extra": 8, "reviews": 134, "exact": 623, "interruptions": 485, "claim": 4, "expected_at": 343, "other": 1, "fulfilled": 3},
+      "check_unlinked": {"tickets": 476, "true": 343, "extra": 5, "reviews": 135, "exact": 628, "interruptions": 483, "expected_at": 343, "claim": 1, "other": 1, "fulfilled": 3}
     },
     "openings": {
       "baseline": {"hits": 501, "miss": 0, "extra": 1},
@@ -56,16 +57,17 @@
       "p95_seconds": 0.5439
     },
     "multiple_actions": {"single": 21, "multiple": 2, "gemini_multi_hit": 2, "deepseek_multi_extra": 1, "gemini_multi_extra": 0},
-    "reverse_label_order": {"hit": 10, "extra": 0, "miss": 0},
-    "order_sensitive_tickets": [["decision-holdout", "V11"]],
+    "reverse_label_order": {"hit": 9, "extra": 1, "miss": 1},
+    "order_sensitive_tickets": [],
+    "offline_replay": {"deadline_pairs": 20, "permutation_checks": 1452, "tickets": 24},
     "additional_projections": {
-      "gemini0.5": {"tickets": 24, "true": 9, "extra": 1, "miss": 1, "reviews": 4, "exact": 23, "interruptions": 14, "expected_at": 10, "missed_at": 1, "fulfilled": 1},
-      "gemini0.7": {"tickets": 24, "true": 9, "extra": 1, "miss": 1, "reviews": 4, "exact": 23, "interruptions": 14, "expected_at": 10, "missed_at": 1, "fulfilled": 1},
-      "gemini0.9": {"tickets": 24, "true": 9, "extra": 4, "miss": 1, "reviews": 2, "exact": 19, "interruptions": 15, "expected_at": 10, "missed_at": 1, "fulfilled": 1, "claim": 3},
-      "gemini_dispute_veto": {"tickets": 24, "true": 9, "extra": 1, "miss": 1, "reviews": 4, "exact": 23, "interruptions": 14, "expected_at": 10, "missed_at": 1, "fulfilled": 1},
-      "require both for claimed": {"tickets": 24, "true": 9, "extra": 1, "miss": 1, "reviews": 4, "exact": 23, "interruptions": 14, "expected_at": 10, "missed_at": 1, "fulfilled": 1},
-      "require both for fulfilled": {"tickets": 24, "true": 9, "extra": 1, "miss": 1, "reviews": 4, "exact": 23, "interruptions": 14, "expected_at": 10, "missed_at": 1, "fulfilled": 1},
-      "check_unlinked": {"tickets": 24, "true": 9, "extra": 1, "miss": 1, "reviews": 4, "exact": 23, "interruptions": 14, "expected_at": 10, "missed_at": 1, "fulfilled": 1}
+      "gemini0.5": {"tickets": 24, "true": 9, "extra": 1, "miss": 1, "reviews": 4, "exact": 23, "interruptions": 14, "expected_at": 10, "missed_at": 1},
+      "gemini0.7": {"tickets": 24, "true": 9, "extra": 1, "miss": 1, "reviews": 4, "exact": 23, "interruptions": 14, "expected_at": 10, "missed_at": 1},
+      "gemini0.9": {"tickets": 24, "true": 9, "extra": 4, "miss": 1, "reviews": 2, "exact": 19, "interruptions": 15, "expected_at": 10, "missed_at": 1, "claim": 3},
+      "gemini_dispute_veto": {"tickets": 24, "true": 9, "extra": 1, "miss": 1, "reviews": 4, "exact": 23, "interruptions": 14, "expected_at": 10, "missed_at": 1},
+      "require both for claimed": {"tickets": 24, "true": 9, "extra": 1, "miss": 1, "reviews": 4, "exact": 23, "interruptions": 14, "expected_at": 10, "missed_at": 1},
+      "require both for fulfilled": {"tickets": 24, "true": 9, "extra": 1, "miss": 1, "reviews": 4, "exact": 23, "interruptions": 14, "expected_at": 10, "missed_at": 1},
+      "check_unlinked": {"tickets": 24, "true": 9, "extra": 1, "miss": 1, "reviews": 4, "exact": 23, "interruptions": 14, "expected_at": 10, "missed_at": 1}
     },
     "openings": {
       "baseline": {"hits": 23, "miss": 0, "extra": 0},

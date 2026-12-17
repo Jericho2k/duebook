@@ -227,12 +227,19 @@ def compare(case, label, snapshot, trace=()):
         for c in labelled
     ]
     found = [p for p in snapshot.promises if p.activated_seq is None and p.seq not in excluded]
-    pairs, extra, missing = match(gold, found)
     labels = dict(zip(map(id, gold), labelled, strict=True))
     gold_anchors = Counter((g.seq, g.owner.side) for g in gold)
     found_anchors = Counter((p.seq, p.side) for p in found)
     counts: Counter[str] = Counter(excluded_anchors=len(excluded))
     errors = []
+
+    # Count coverage by opening multiplicity, but never guess a shared action.
+    shared = {k for k in gold_anchors.keys() & found_anchors.keys()
+              if max(gold_anchors[k], found_anchors[k]) > 1}
+    pairs, extra, missing = match(
+        [g for g in gold if (g.seq, g.owner.side) not in shared],
+        [p for p in found if (p.seq, p.side) not in shared],
+    )
 
     # Keep missed promises in the denominator. A shared anchor cannot identify
     # which action was due, even if a predicted date happens to match.
@@ -252,7 +259,7 @@ def compare(case, label, snapshot, trace=()):
                 counts["expected_" + c["outcome"]] += 1
         if g.due_at is None:
             continue
-        if gold_anchors[g.seq, g.owner.side] > 1:
+        if gold_anchors[g.seq, g.owner.side] > 1 or (g.seq, g.owner.side) in shared:
             counts["exact_shared"] += 1
             continue
         counts["exact_expected"] += 1
@@ -265,6 +272,8 @@ def compare(case, label, snapshot, trace=()):
     if overdue:
         counts["breach_expected"] = len(overdue)
     for p in snapshot.promises:
+        if p.status == PromiseStatus.FULFILLED and p.activated_seq is None:
+            counts["unverified_fulfillments"] += 1
         if alerted_at(p, snapshot.checkpoint):
             counts["breach_alerts"] += 1
         if (p.status is PromiseStatus.CLAIMED and p.claim_check_at
@@ -274,9 +283,14 @@ def compare(case, label, snapshot, trace=()):
     def error(kind, *seqs):
         errors.append((kind, tuple(dict.fromkeys(seq for seq in seqs if seq is not None))))
 
+    for anchor in sorted(shared):
+        seq, _ = anchor
+        error("identity_review_multiple_actions", seq)
+        counts["partial_opening"] += max(0, gold_anchors[anchor] - found_anchors[anchor])
+        for _ in range(found_anchors[anchor] - gold_anchors[anchor]):
+            error("extra_commitment_same_anchor", seq)
     for g in missing:
-        counts["partial_opening" if found_anchors[g.seq, g.owner.side]
-               else "absent_opening"] += 1
+        counts["absent_opening"] += 1
         later = {ids[e["message_id"]] for e in labels[id(g)]["opening"][1:]}
         swapped = any(p.seq == g.seq and p.side != g.owner.side for p in extra)
         if swapped:
@@ -292,9 +306,6 @@ def compare(case, label, snapshot, trace=()):
         error(kind, p.seq)
     for g, p in pairs:
         anchor = g.seq, g.owner.side
-        if gold_anchors[anchor] > 1 or found_anchors[anchor] > 1:
-            error("identity_review_multiple_actions", g.seq)
-            continue
         c = labels[id(g)]
         deadline, fulfillment = c["deadline"], c["fulfillment"]
         if deadline["kind"] != "ambiguous":
@@ -319,6 +330,8 @@ def compare(case, label, snapshot, trace=()):
         if state == "unknown":
             counts["fulfillment_unknown"] += 1
             continue
+        if p.status == PromiseStatus.FULFILLED:
+            counts["unverified_fulfillments"] -= 1
         expected = PromiseStatus.OPEN if state == "open_observed" else PromiseStatus(state)
         counts["status_judged"] += 1
         counts[f"{expected} → {p.status}"] += 1
@@ -338,4 +351,5 @@ def compare(case, label, snapshot, trace=()):
                 error("verified_proof_blocked_by_words", g.seq, *source)
         else:
             error("wrong_commitment_state", g.seq, p.closed_seq, *source)
-    return Counts(len(pairs), len(extra), len(missing)), counts, errors
+    hits = (gold_anchors & found_anchors).total()
+    return Counts(hits, len(found) - hits, len(gold) - hits), counts, errors

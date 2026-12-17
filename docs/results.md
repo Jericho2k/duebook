@@ -2,11 +2,33 @@
 
 ## Paired model judgments · 17 December 2026
 
-**Gemini Decision 2 gave the best result on the 476 development tickets.
-Keep it in shadow.** It reduced extra breaches from 27 to 8. The number
-of final notices fell from 495 to 483. Much of the gain was a correct
-change of notice type. A customer claim or a report of completed work can
-still need a person to check it.
+**DeepSeek extraction with Gemini judging evidence remains the strongest
+shadow candidate.** On 476 development tickets it kept all 343 breaches
+that 0013 caught at their deadlines. Extra breaches fell from 27 to 8.
+Final notices fell from 495 to 483, including seven more manual checks.
+The 24 validation tickets still have an unresolved individual breach.
+
+This offline replay used the original responses. No new model charges.
+The two additional Gemini checks were designed after seeing these tickets.
+Neither the replay nor the earlier model run changes live alerts.
+
+### Scoring correction
+
+The old scorer could assign a prediction to whichever of two actions came
+first in the labels. Reversing them changed 12 development results and one
+validation result. Each of the 140 shared openings now has a distinct
+verbatim marker per action. No text, deadline or outcome was changed.
+The scorer matches on message, owing side and, for shared openings, a
+mutually unique action. It never uses the deadline or outcome to break ties.
+Claim reviews also count individual actions.
+
+Across 11 variants, 500 final snapshots per variant and 529 ticket-deadline
+pairs per variant, reversing the labels, the predictions or both produced
+**33,957 identical score comparisons**. One stored closure (X09) covers
+two scripts. Both arrived, but its source does not identify an individual
+action. It remains unassigned in every arm. X05 similarly groups two
+claims. The Gemini + claims exact-state count falls from 627 to 625.
+Wrong terminal closure counts below cover matched actions only.
 
 ### Development results
 
@@ -16,7 +38,9 @@ still need a person to check it.
 | DeepSeek | 328 | 15 | 19 | 121 | 468 | 17 |
 | DeepSeek + claims | 322 | 21 | 8 | 138 | 468 | 17 |
 | Gemini | 343 | 0 | 19 | 121 | 483 | 0 |
-| **Gemini + claims** | **343** | **0** | **8** | **132** | **483** | **0** |
+| Gemini + claims | 343 | 0 | 8 | 132 | 483 | 0 |
+| **Gemini + claims, unique proof** | **343** | **0** | **8** | **132** | **483** | **0** |
+| Gemini + claims, strict | 343 | 0 | 9 | 132 | 484 | 0 |
 | Agreement | 343 | 0 | 19 | 123 | 485 | 0 |
 | Agreement + claims | 343 | 0 | 11 | 131 | 485 | 0 |
 | Agreement at 0.90 | 343 | 0 | 27 | 124 | 494 | 0 |
@@ -32,6 +56,17 @@ to unresolved promises. They cannot fix missing promises or reopen a wrong
 closure. Discovery of new work is measured separately. No production card,
 notice or delivery changed. Counts cover final notices, without retries or
 reminders. Miss counts at the expected deadlines matched final misses.
+
+With **unique proof**, Gemini alone judges the reply to each frozen
+DeepSeek obligation. The projection holds back terminal changes when
+one sentence would serve several targets. It checks numeric and account
+references and retains the sender, dispute, deadline and joint-claim checks.
+A collective report can still trigger manual checks. **Strict** also holds
+back a change when Gemini sees multiple actions and the reader stored
+only one. This costs a correct lost-property answer on E05.
+Neither variant lost a previously caught individual breach at its deadline
+or at the end on either set. The CSV records these losses separately from
+total misses and marks unassigned cases within strict errors.
 
 The claims option moves a debtor's report of external completion to a manual
 check. Agreement requires the same target, sentence and effect. The 0.90
@@ -59,29 +94,24 @@ tickets with the current event memory, then ran 0013 and both supplements.
 | Current event memory | 8 | 2 | 9 | 3 | 20 |
 | 0013 shadow | 9 | 1 | 4 | 2 | 15 |
 | Gemini + claims | 9 | 1 | 1 | 4 | 14 |
+| Gemini + claims, unique proof | 9 | 1 | 1 | 4 | 14 |
+| Gemini + claims, strict | 9 | 1 | 1 | 4 | 14 |
 | DeepSeek + claims | 9 | 1 | 1 | 4 | 14 |
 | Agreement + claims | 9 | 1 | 1 | 4 | 14 |
 
 No additional breach was lost against 0013. No wrong terminal closure was
-scored. The three leading variants tied on this small set. V03 recovered
+scored. The variants with claims tied on this small set. V03 recovered
 under 0013 when the customer directly contradicted a claimed badge change.
 V12 and V20 account for three breaches redirected to review. The holdout
 does not establish zero misses.
 
-**V11 exposed a scoring and extraction problem.** A single message promised
-registrations for Bea and Vik. Only Bea was registered. The reader stored
-one compound obligation and raised a breach for it. The scorer matched
-that obligation to Bea, leaving Vik unmatched. This counts one extra and
-one miss despite a visible group alert. Reversing label order gives 10/10
-and zero extras without changing any prediction. We retained the original
-9/10. The missing individual obligation is a genuine product limitation.
+**V11 accounts for the one remaining miss and extra.** Only Bea was
+registered. Duebook kept one obligation for Bea and Vik together and issued
+a group alert. It gets no credit for identifying Vik. The group alert
+counts once as an unassigned prediction and Vik once as an unmatched
+breach. This is a single underlying failure. Reordering cannot change it.
 
-On the 476 development tickets, reversing label order alone changes the
-leading variant from 343 to 331 hits. The 12 affected tickets have multiple
-actions sharing an opening and deadline. This measures sensitivity to
-ordering. It does not show 12 additional product misses. Future evaluation
-should bind each labeled action to its own source clause and object, marking
-unresolved matches explicitly. Gemini flagged multiple actions on 105/138
+Gemini flagged multiple actions on 105/138
 multi-action openings and 5/363 single-action openings. DeepSeek did so on
 63/138 and 0/363. We counted a several verdict or more than one sentence
 marked as new work. Gemini identified both multi-action openings on the
@@ -89,10 +119,11 @@ fresh set, including V11. The projection deliberately kept them out of the card.
 
 ### Reproduction and cost
 
-Use commit `0f1fe38` and the protocol below. Score each set separately.
+The original model calls used commit `0f1fe38`. Use the current scorer and
+annotated labels with the frozen traces and paired answers. Score each set separately.
 For the additional offline comparisons, vary Gemini's probability cutoff,
 require agreement for only one change type, or veto Gemini when DeepSeek
-finds a dispute. The order check reverses the gold array before matching.
+finds a dispute. Check both input orders independently.
 All comparisons use the same stored answers. The measurements file omits
 zero counters in the additional projections.
 
@@ -135,8 +166,9 @@ ticket IDs repeat between sets. Convert rows with `bench.decisions.april_ticket`
 These labels describe the terminal outcome. Only score after all messages.
 All messages precede the relevant deadlines. The analysis scored 509 distinct
 ticket and gold deadline pairs through observation. The earlier 510 count was
-based on predicted deadlines. Match the opening message and side one to one,
-preferring equal deadlines. A shared opening still needs an identity check.
+based on predicted deadlines. For shared messages the fifth label field is a distinct source marker.
+Use the quotes in the frozen cards, including for archives whose saved
+snapshots predate source quotes. Reject missing or overlapping markers.
 Compare `score_snapshot` on each projection at ticket end and compare each
 expected breach with its matched alert at the expected deadline.
 
@@ -151,6 +183,11 @@ and late evidence outside the projection. No projection enters the event log.
 For paid tests, pass one `DecisionReview(decision_client(key, model), ledger,
 frozen)` for each of the DeepSeek and Gemini presets to `experiment.run_all`
 with the same tickets, shared capped ledger, frozen trace and a fresh journal.
+Before any call, the runner checks every selected trace, event order,
+checkpoint coverage, target sources and final promises against the stored
+control. On replay it checks target IDs, completeness, allowed choices and
+Gemini probabilities. New records also bind each request to a hash of the
+questions and public prefix. Earlier archives lack those hashes.
 Use `variants` to score the control and each model alone, both agreeing, and
 agreement with Gemini assigning at least 0.90 to both choices. Repeat each with
 and without unverified claims moving to manual review. The 0.90 threshold is
