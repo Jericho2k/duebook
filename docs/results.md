@@ -1,5 +1,64 @@
 # Results: event memory against the baselines
 
+## Action-level evidence · 17 December 2026
+
+**Offline checks only.** DeepSeek still extracts the promises and Gemini
+judges the evidence. The new comparison keeps a promise with multiple
+deliverables visible even if one of them receives a convincing answer.
+All changes are confined to the benchmark.
+
+| Frozen synthetic replay | Tickets | Deadlines checked | Breaches found | Extra alerts | Newly lost breaches |
+|---|---:|---:|---:|---:|---:|
+| Development | 476 | 509 | 343 / 343 | 8 | 0 |
+| Earlier validation | 24 | 20 | 9 / 10 | 1 | 0 |
+
+All four additional projections matched the earlier guarded Gemini scores.
+The archive is heavily weighted towards dated work. None of the new checks
+for undated replies changed a synthetic prediction, so this is a regression
+test. It gives no accuracy estimate for the new prompts. V11 still has one
+unassigned group alert and one unmatched individual breach. The original
+responses contain no separate judgments for the two registrations.
+
+### How to reproduce the checks
+
+- Use the paired traces below with `variants(..., context=base)` for the
+  archived 0013 opening classifications. At each expected deadline and at
+  the final observation compare the exact promises with dates, including
+  status and review time, to `gemini_unique`. [Results by arm](review/scoped-replay.csv)
+  include final changed-promise counts relative to that control. A deadline
+  check counts one ticket and instant even when several promises are due.
+- The `scoped` configuration of the existing answer review asks for distinct
+  literal spans and the promised outcome at opening. The paired reviewer
+  addresses each span by parent ID and offset. A proposed timing phrase
+  is only evidence. No child inherits a deadline, an alert or a closure.
+  Review leads retain the opening, reply and sentence. Fresh scoped batches
+  require input hashes. Their outcome and repeat projections retain the
+  frozen reader's dated decisions because new questions can affect every
+  judgment in the same batch.
+- For an offline fault injection, replay the 24 validation reader traces.
+  Force a split at the first and last unique words of each company promise
+  that has at least two such words. Force both reviewers to cite the first
+  sentence for every target, claiming on sender replies and confirming on
+  recipient replies. This produced 23 bundles and 46 item targets, with
+  280 questions per reviewer. **Zero parent changes** across all projections.
+  Both endpoints were mocked. This checks isolation even for bad proposals.
+- `gemini_outcome` tests the promised deliverable. A progress report can
+  supply an undated update only with a grounded earlier request, a matching
+  subject and reply, and independently extracted new information. A
+  notification triggered by an event needs news of that event. A report of
+  external work cannot establish delivery by the debtor.
+- `gemini_repeat_only` tests repeat handling separately. Require the same
+  speaker, exact extracted action and customer source, a repeat judgment
+  on the relevant sentence, and matching evidence after the restatement.
+  Credit only the original. A third use blocks the change. Neither promise
+  is deleted. `gemini_repeats` combines both checks. `review_only` shows
+  what accepting outstanding leads would do, including cases with no
+  independent fact check. Exclude it from verified results.
+- For a local paired report, `real report --outcomes` accepts a complete
+  saved outcome review of the identical frozen source, bundle and labels.
+  The join uses no network. The original paired run remains available
+  separately. Keep real inputs, findings and any human review local.
+
 ## Paired model judgments · 17 December 2026
 
 **DeepSeek extraction with Gemini judging evidence remains the strongest

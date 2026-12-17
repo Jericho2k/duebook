@@ -29,7 +29,7 @@ from ..temporal import parse_due
 from .meter import Meter, Tally
 from .methods import EventMemory, MethodRun
 from .real_labels import OUTCOMES
-from .result import checkpoints, from_card
+from .result import checkpoints, from_card, reproduces
 from .run import Replayed, fold, snapshots
 
 LINK = """Which earlier customer request does this promise answer? Compare the subject,
@@ -257,6 +257,70 @@ OUTCOME_SCHEMA = {
     "properties": {"result": {"type": "string", "enum": OUTCOMES}},
     "required": ["result"],
 }
+SCOPE = OUTCOME + """
+Within the supplied promise, separate independently testable deliverables. Could one
+be kept while the other is still owed? Include each named recipient or object owed
+separately. Checking in order to give one update can be one undertaking. Do not
+split a single outcome into implementation steps. Distinguish promising to notify
+someone when a change happens (notification requiring news of that actual change)
+from promising to make the change (external) or simply report progress (update).
+For one action copy promise
+verbatim. For several, copy a distinct nonoverlapping identifying span of promise
+per action, in source order. Copy timing words from the opening only if they
+govern that action. Use empty timing if uncertain. Never compute a date.
+If inseparable, return one unsure action with the complete promise."""
+PART = {
+    **LINK_SCHEMA, "required": ["quote", "result", "timing"],
+    "properties": {"result": {"type": "string", "enum": [*OUTCOMES, "notification"]},
+                   "quote": {"type": "string"}, "timing": {"type": "string"}},
+}
+SCOPE_SCHEMA = {
+    **LINK_SCHEMA, "required": ["actions"],
+    "properties": {"actions": {"type": "array", "items": PART}},
+}
+
+
+def _scope(reader, data):
+    """Keep distinct source offsets for review. A split cannot inherit a close or date."""
+    try:
+        answer = reader.complete_json([
+            {"role": "system", "content": SCOPE},
+            {"role": "user", "content": json.dumps(data, ensure_ascii=False)},
+        ], SCOPE_SCHEMA, "obligation_scope").data
+    except ModelError:
+        return {"result": "failed"}
+    return _validate_scope(answer, data["promise"], data["opening"])
+
+
+def _validate_scope(answer, quote, opening):
+    invalid = {"result": "invalid"}
+    if not isinstance(answer, dict) or set(answer) != {"actions"}:
+        return invalid
+    parts = answer["actions"]
+    if not isinstance(parts, list) or not parts or opening.count(quote) != 1:
+        return invalid
+    end, actions = 0, []
+    for part in parts:
+        if (not isinstance(part, dict) or set(part) != set(PART["required"])
+                or not all(isinstance(v, str) for v in part.values())
+                or part["result"] not in PART["properties"]["result"]["enum"]):
+            return invalid
+        span, timing = part["quote"], part["timing"]
+        start = quote.find(span)
+        if (not span.strip() or quote.count(span) != 1 or start < end
+                or timing and (not timing.strip() or opening.count(timing) != 1)):
+            return invalid
+        end = start + len(span)
+        if ((start and quote[start - 1].isalnum() and span[0].isalnum())
+                or (end < len(quote) and quote[end].isalnum() and span[-1].isalnum())):
+            return invalid
+        actions.append({**part, "offset": opening.index(quote) + start})
+    if len(actions) == 1 and actions[0]["quote"] != quote:
+        return invalid
+    result = actions[0]["result"] if len(actions) == 1 else "bundle"
+    return {"result": result, "actions": actions, "quote": quote}
+
+
 STANDARD = """Judge only what was promised, independently checking the original wording.
 For an update, concrete new status on that issue counts even when the underlying
 problem persists. A greeting, request for information, plan, generic reassurance or
@@ -456,7 +520,7 @@ class _Arrival:
         data = {"earlier": self._prefix(m), "promise": c.source.quote}
         if self.rule != "0012":
             data["opening"] = m.text
-            context = self.rule in ("context", "openings") and c.due is None
+            context = self.rule in ("context", "openings", "scoped") and c.due is None
             prompt = OUTCOME
             if context:
                 prompt += (
@@ -465,7 +529,8 @@ class _Arrival:
                     "someone when a change happens promises communication. Making the change "
                     "itself, including supplying a fix, is external even if news is expected."
                 )
-            kind = _ask(self.reader, prompt, data, OUTCOME_SCHEMA, "obligation_kind")
+            kind = (_scope(self.reader, data) if self.rule == "scoped"
+                    else _ask(self.reader, prompt, data, OUTCOME_SCHEMA, "obligation_kind"))
             # The verified span is fixed before classification, even for a split opening.
             if kind["result"] in OUTCOMES:
                 kind["quote"] = c.source.quote
@@ -756,6 +821,21 @@ class _Arrival:
                   and event.ticket_id == card.ticket_id)
         if public:
             self.messages[event.id] = event
+        if self.rule == "scoped":
+            # Observe the exact reader trace. Even a bad split must not become a rival.
+            outcome = apply(card, event, proposals, cal, **kwargs)
+            if (public and event.author.side is Side.COMPANY
+                    and any(k.get("request") for k in self.kinds.values())
+                    and not any(c.unresolved and c.due for c in card.commitments)):
+                self._answer(card, event, proposals, outcome)
+        else:
+            outcome = self._review(card, event, proposals, cal, public, **kwargs)
+        for c in outcome.card.commitments:
+            if c.owner.side is Side.COMPANY and c.id not in self.kinds:
+                self.kinds[c.id] = self._opening(c)
+        return outcome
+
+    def _review(self, card, event, proposals, cal, public, **kwargs):
         if self.rule != "0012" and public and event.author.side is Side.COMPANY:
             proposals = self._pair(card, event, proposals)
         screened = tuple(self._screen(p, event) for p in proposals)
@@ -766,9 +846,6 @@ class _Arrival:
             outcome = self._answer(card, event, proposals, outcome)
         elif self.rule != "0012" and public and event.author.side is Side.CUSTOMER:
             outcome = self._dispute(card, event, proposals, outcome)
-        for c in outcome.card.commitments:
-            if c.owner.side is Side.COMPANY and c.id not in self.kinds:
-                self.kinds[c.id] = self._opening(c)
         return outcome
 
 
@@ -782,7 +859,7 @@ class AnswerReview:
     name = "answer_review"
 
     def run(self, ticket):
-        if self.rule not in ("0012", "0013", "context", "openings"):
+        if self.rule not in ("0012", "0013", "context", "openings", "scoped"):
             raise ValueError("unapproved shadow rule")
         base = self.frozen[ticket.ticket_id]
         if (base.failure or base.ticket_id != ticket.ticket_id or base.method != "event_memory"
@@ -799,13 +876,17 @@ class AnswerReview:
                 or any(events.get(m.id) != m for check, _ in checks for m in check.messages)):
             raise ValueError("invalid ticket events")
         control = fold(*args, recorded_checks=checks)
-        if control.failure or snapshots(ticket, control, self.method.policy) != base.snapshots:
+        if control.failure or not reproduces(
+            base.snapshots, snapshots(ticket, control, self.method.policy)
+        ):
             raise ValueError("replay differs from frozen snapshots")
         tally, trace = Tally(), []
         review = _Arrival(Meter(self.method.reconciler, self.method.ledger, tally),
                           Meter(self.method.verifier, self.method.ledger, tally), self.rule)
         result = fold(*args, recorded_checks=checks, trace=trace, reduce_event=review.reduce)
-        failed = (any(k["result"] == "failed" or k.get("request", {}).get("result") == "failed"
+        failed = (any(k["result"] == "failed"
+                      or self.rule == "scoped" and k["result"] == "invalid"
+                      or k.get("request", {}).get("result") == "failed"
                       for k in review.kinds.values())
                   or any(r.get("subject", {}).get("result") == "failed"
                          or r.get("challenge", {}).get("result") == "failed"
@@ -813,8 +894,10 @@ class AnswerReview:
                          or r.get("verification", {}).get("error")
                          for r in review.reviews))
         failure = result.failure[2] if result.failure else "review failed" if failed else None
-        return MethodRun.of(self.name, ticket, snapshots(ticket, result, self.method.policy),
-                            tally, failure, detail={
+        views = snapshots(ticket, result, self.method.policy)
+        if self.rule == "scoped" and not reproduces(base.snapshots, views):
+            raise ValueError("outcome review altered the frozen control")
+        return MethodRun.of(self.name, ticket, views, tally, failure, detail={
             "rule": self.rule, "kinds": review.kinds, "reviews": review.reviews,
             "event_trace": trace,
             "providers": tally.providers, "unread": base.detail["unread"],

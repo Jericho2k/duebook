@@ -19,7 +19,7 @@ from ..extract.cost import PRICES, Usage
 from ..lifecycle import NoticeKind, notices
 from ..store.codec import decode_card
 from ..temporal import WorkCalendar
-from .decisions import DecisionReview, decision_client, opening_positions, variants
+from .decisions import DecisionReview, decision_client, opening_positions, split_evidence, variants
 from .evidence import AnswerReview, EvidenceReview
 from .experiment import make_methods, run_all, run_of, saved
 from .meter import Ledger
@@ -41,7 +41,8 @@ from .score import Counts
 ROUTE = "OpenRouter / DeepInfra FP8 / " + DEFAULT_MODEL
 PAIRED_ROUTE = ROUTE + " + Google Vertex global / " + DECISION_MODEL
 SHADOW = {"paired": DecisionReview, "0011": EvidenceReview, "0012": AnswerReview,
-          "0013": AnswerReview, "context": AnswerReview, "openings": AnswerReview}
+          "0013": AnswerReview, "context": AnswerReview, "openings": AnswerReview,
+          "scoped": AnswerReview}
 CALENDAR = WorkCalendar(ZoneInfo("Asia/Amman"), frozenset({6, 0, 1, 2, 3}))
 
 
@@ -415,7 +416,7 @@ def _shadow_report(bundle, labels, record, baseline):
     ])
 
 
-def _paired_report(bundle, labels, record, baseline):
+def _paired_report(bundle, labels, record, baseline, outcomes):
     original, sha = read_frozen(baseline)
     if (record["shadow_of"] != sha or record["route"] != PAIRED_ROUTE
             or original["route"] != ROUTE or any(original[k] != record[k]
@@ -428,7 +429,28 @@ def _paired_report(bundle, labels, record, baseline):
             or set(arms) != expected or len(arms) != len(record["runs"])
             or any(r.failure for r in (*arms.values(), *control.values()))):
         raise ValueError("incomplete paired comparison")
-    counts, openings = defaultdict(Counter), defaultdict(Counter)
+    context = {}
+    notes = []
+    if outcomes is not None:
+        source = read(outcomes)
+        rule = source.get("shadow_rule")
+        context = {r["ticket"]: run_of(r) for r in source["runs"]}
+        if (rule not in ("context", "openings", "scoped") or source["route"] != ROUTE
+                or any(source[k] != record[k] for k in ("bundle_sha256", "labels_sha256",
+                                                        "shadow_of"))
+                or set(context) != set(labels) or len(context) != len(source["runs"])
+                or any(r.failure or r.method != AnswerReview.name or r.detail["rule"] != rule
+                       for r in context.values())):
+            raise ValueError("incomplete or unrelated outcome review")
+    if context or any(r.detail.get("rule") == "scoped" for r in control.values()):
+        notes = [
+            "The outcome check holds unverified self-reports of external work. "
+            "Repeat-only uses the original guarded comparison. The combined variant "
+            "adds repeat handling to the outcome check. All three preserve dated items.",
+            "The review-only row assumes every additional suggestion is accepted. "
+            "It is diagnostic and cannot establish verified coverage.", "",
+        ]
+    counts, openings, split = defaultdict(Counter), defaultdict(Counter), defaultdict(Counter)
     for case in bundle["cases"]:
         key, ticket = case["id"], to_ticket(case)
         a, b = arms[key, "deepseek"], arms[key, "gemini"]
@@ -440,19 +462,33 @@ def _paired_report(bundle, labels, record, baseline):
                             ("both", opening_positions([a, b]))):
             openings[name].update(hits=len(truth & found), extra=len(found - truth),
                                   missed=len(truth - found))
-        for name, snap in variants(ticket, control[key], a, b, ticket.end):
+        for name, snap in variants(
+            ticket, control[key], a, b, ticket.end, context=context.get(key)
+        ):
             _, fields, errors = compare(case, labels[key], snap)
             counts[name].update(fields)
             counts[name].update(k for k, _ in errors if k == "unsupported_fulfillment")
+        for arm in (a, b):
+            for item in split_evidence(ticket, control[key], arm, ticket.end):
+                split[arm.method][item["effect"]] += 1
+    if split:
+        notes.append("Separate item leads have no effect on parent status or deadlines.")
+        for model, leads in split.items():
+            summary = ", ".join(f"{n} {effect}" for effect, n in sorted(leads.items()))
+            notes.append(f"- {model} recorded {summary}")
+        notes.append("")
     return "\n".join([
         "## Paired projections on frozen reads", "",
         "Provisional unless independently reviewed. Final notice counts cannot establish "
         "deadline recall. Openings count source messages, including shared actions once.", "",
         "Unverified means that a proposed fulfillment lacks a unique, known reference "
         "outcome. Unsupported means the reference contradicts fulfillment.", "",
-        "| Arm | Proof / expected | Unsupported | Unverified | Breaches | Claim checks |",
-        "|---|---:|---:|---:|---:|---:|",
+        *notes,
+        "| Arm | Proof / expected | Proof / matched | Unsupported | Unverified | Breaches | "
+        "Claim checks |",
+        "|---|---:|---:|---:|---:|---:|---:|",
         *(f"| {name} | {m['fulfilled_with_evidence']} / {m['expected_fulfillments']} | "
+          f"{m['fulfilled_with_evidence']} / {m['matched_fulfillments']} | "
           f"{m['unsupported_fulfillment']} | {m['unverified_fulfillments']} | "
           f"{m['breach_alerts']} | {m['claim_reviews']} |"
           for name, m in counts.items()), "",
@@ -462,12 +498,14 @@ def _paired_report(bundle, labels, record, baseline):
     ])
 
 
-def report(bundle, labels, record, baseline=None):
+def report(bundle, labels, record, baseline=None, outcomes=None):
+    if outcomes is not None and record.get("shadow_rule") != "paired":
+        raise ValueError("--outcomes requires a paired comparison")
     if "shadow_of" in record:
         if baseline is None:
             raise ValueError("provide --shadow-of with the frozen source")
         if record.get("shadow_rule") == "paired":
-            return _paired_report(bundle, labels, record, baseline)
+            return _paired_report(bundle, labels, record, baseline, outcomes)
         return _shadow_report(bundle, labels, record, baseline)
     cases = {case["id"]: case for case in bundle["cases"]}
     runs = {run["ticket"]: run for run in record["runs"]}
@@ -597,6 +635,7 @@ def main(argv: Sequence[str]) -> None:
         if command == "report":
             sub.add_argument("--run", required=True, type=Path)
             sub.add_argument("--reviewed-labels", type=Path)
+            sub.add_argument("--outcomes", type=Path, help="frozen opening and update judgments")
         if command in ("run", "report"):
             sub.add_argument("--shadow-of", type=Path)
         if command == "run":
@@ -632,7 +671,7 @@ def main(argv: Sequence[str]) -> None:
             if record["bundle_sha256"] != bundle_sha or record["labels_sha256"] != labels_sha:
                 raise ValueError("results were produced against a different bundle or labels")
             original = reviewed(bundle, label_data, bundle_sha)
-            formatted = report(bundle, original, record, args.shadow_of)
+            formatted = report(bundle, original, record, args.shadow_of, args.outcomes)
             if args.reviewed_labels:
                 sheet, sha = read_frozen(args.reviewed_labels)
                 labels = reviewed(bundle, sheet, bundle_sha)
@@ -640,7 +679,7 @@ def main(argv: Sequence[str]) -> None:
                     raise ValueError("the second label sheet requires completed human review")
                 formatted += (f"\n## Offline rescore against reviewed labels `{sha}`\n\n"
                               + _label_report(original, labels)
-                              + report(bundle, labels, record, args.shadow_of))
+                              + report(bundle, labels, record, args.shadow_of, args.outcomes))
             with args.out.open("x", encoding="utf-8") as stream:
                 stream.write(formatted)
     except (ValueError, KeyError, OSError) as error:

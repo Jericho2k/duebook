@@ -1189,3 +1189,184 @@ def test_last_frame_cannot_introduce_an_unquoted_target_after_the_final_question
     base.detail["event_trace"][-1]["card"]["commitments"][0]["source"]["quote"] = "invented"
     with pytest.raises(ValueError, match="invalid opening source"):
         decisions.validate_inputs(ticket, base)
+
+
+def test_scoped_opening_addresses_each_item_without_copying_the_deadline_or_closing_parent():
+    class Reader(_Answers):
+        def complete_json(self, messages, schema, name="output"):
+            assert name == "obligation_scope"
+            assert "Bremen" not in messages[1]["content"]
+            actions = [{"quote": word, "result": "external", "timing": "tomorrow"}
+                       for word in ("kiln", "press")]
+            return Completion({"actions": actions}, real.Usage(calls=1))
+
+    opening = "I'll move the kiln and press tomorrow."
+    base, run = _arrival(Reader(), opening=opening, rule="scoped", due=DayRef(1))
+    ticket = to_ticket(_shadow_case())
+    events = list(ticket.events)
+    events[1] = replace(events[1], text=opening)
+    events[-1] = replace(events[-1], text="Near Bremen.")
+    ticket = replace(ticket, events=tuple(events))
+    decisions.validate_inputs(ticket, run)
+    _, ids, state, batch = list(decisions.batches(ticket, run))[-1]
+    assert list(ids.values()) == [
+        f"mendeley:2#0@{opening.index(word)}" for word in ("kiln", "press")
+    ]
+    assert state["obligations"]["P2"] == [2, "company", "press", "external"]
+    assert "effect_P1" in batch and "effect_P2" in batch
+    # A company can claim work on one sibling. The parent's deadline stays intact.
+    rows = []
+    for event, ids, _, batch in decisions.batches(ticket, run):
+        answers = {k: {"choice": "none"} for k in batch}
+        if event.seq == events[-1].seq:
+            answers["effect_P1"] = {"choice": "claimed"}
+            answers["link_P1"] = {"choice": "S1"}
+        rows.append({"seq": event.seq, "ids": ids, "answers": answers})
+    arm = replace(run, method="deepseek", detail={"decisions": rows})
+    items = decisions.split_evidence(ticket, run, arm, ticket.end)
+    assert [r["effect"] for r in items] == ["claimed", "unresolved"]
+    assert items[0]["source"] == events[-1].id
+    assert decisions.projected(ticket, run, [arm], ticket.end, claims=True).promises == (
+        base.snapshots[-1].promises
+    )
+    assert run.snapshots == base.snapshots
+
+
+@pytest.mark.parametrize("spans", [
+    ["lamp", "lamp"], ["blue lamp", "lamp"], ["lamp", "invented"],
+    ["shade", "lamp"], ["lamp"], ["amp", "shade"],
+])
+def test_action_scopes_require_distinct_ordered_verbatim_sources(spans):
+    from duebook.bench.evidence import _validate_scope
+
+    quote = "Deliver a blue lamp and shade."
+    result = _validate_scope({"actions": [
+        {"quote": s, "result": "external", "timing": ""} for s in spans
+    ]}, quote, quote)
+    assert result["result"] == "invalid"
+
+
+def _scoped_news():
+    class Reader(_ContextJudge):
+        def complete_json(self, messages, schema, name="output"):
+            if name == "obligation_scope":
+                opening = json.loads(messages[1]["content"])
+                assert "passed inspection" not in str(opening)
+                action = {"quote": opening["promise"], "result": "update", "timing": ""}
+                return Completion({"actions": [action]}, real.Usage(calls=1))
+            return super().complete_json(messages, schema, name)
+
+    opening = "We'll get back to you about this."
+    reply = "Thanks. The jade kiln passed inspection. Could you send a photo?"
+    base, context = _arrival(Reader(), opening=opening, reply=reply, rule="scoped")
+    assert base.snapshots == context.snapshots
+    ticket = to_ticket(_shadow_case())
+    first, source, handoff, question, last = ticket.events
+    ticket = replace(ticket, events=(first, replace(source, text=opening), handoff,
+                                     question, replace(last, text=reply)))
+    run = _decision_arm(ticket, context, decisions.DECISION_MODEL, "progress")
+    answers = run.detail["decisions"][-1]["answers"]
+    for k, v in (("effect_P1", "progress"), ("link_P1", "S2")):
+        answers[k] = {"choice": v, "type": "choice", "probabilities": {v: .98}}
+    return ticket, context, run
+
+
+def test_new_information_can_fulfill_an_update_with_three_matching_sources():
+    ticket, context, run = _scoped_news()
+    decisions.validate_inputs(ticket, context, run)
+    assert "passed inspection" in context.detail["reviews"][0]["fact"]["quote"]
+    at = ticket.events[-2].at
+    early = dict(decisions.scoped_variants(ticket, context, run, at, context))
+    assert early["gemini_outcome"].promises[0].status == "open"
+    end = dict(decisions.scoped_variants(ticket, context, run, ticket.end, context))
+    assert end["gemini_outcome"].promises[0].closed_seq == 5
+    assert context.snapshots[-1].promises[0].status == "open"
+
+
+@pytest.mark.parametrize("fault", ["wrong source", "dispute", "fact", "missing fact", "link"])
+def test_unsafe_updates_stay_open_and_old_judgments_are_separate_review_leads(fault):
+    ticket, context, run = _scoped_news()
+    row = context.detail["reviews"][0]
+    if fault == "wrong source":
+        context.detail["kinds"]["mendeley:2#0"]["request"]["id"] = ticket.events[-1].id
+    elif fault == "fact":
+        row["fact"]["quote"] = "invented"
+    elif fault == "missing fact":
+        del row["fact"]
+    elif fault == "dispute":
+        run.detail["decisions"][-2]["answers"]["effect_P1"]["choice"] = "disputed"
+    else:
+        row["challenge"]["quote"] = "S3"
+    results = dict(decisions.scoped_variants(ticket, context, run, ticket.end, context))
+    assert results["gemini_repeats"].promises[0].status == "open"
+    assert (results["review_only"].promises[0].status == "fulfilled") == (fault == "missing fact")
+
+
+@pytest.mark.parametrize("fault", [
+    None, "new work", "different speaker", "new subject", "deadline", "third use", "rival",
+])
+def test_one_update_can_support_the_original_only_for_a_unique_undated_repeat(fault):
+    ticket, base = _shadow_ticket()
+    card = decode_card(base.detail["event_trace"][-1]["card"])
+    (first,) = card.commitments
+    first_turn = ticket.events[1]
+    later = replace(ticket.events[-2], text="I'll follow up.", author=first_turn.author)
+    if fault == "different speaker":
+        later = replace(later, author=replace(later.author, id="another"))
+    ticket = replace(ticket, events=(*ticket.events[:-2], later, ticket.events[-1]))
+    second = replace(first, id="second", source=replace(
+        first.source, event_id=later.id, seq=later.seq, quote=later.text))
+    if fault == "deadline":
+        second = replace(second, due=object())
+    if fault == "new subject":
+        second = replace(second, action="supply a price")
+    card = replace(card, commitments=(first, second))
+    issues = dict.fromkeys((first.id, second.id), ("earlier", "jade kiln"))
+    if fault == "rival":
+        issues[second.id] = ("different", "other kiln")
+    votes = {2: {}, 4: {"ids": {"P1": first.id}, "answers": {
+        "S1": {"choice": "one" if fault == "new work" else "repeat"},
+    }}}
+    proof = dict.fromkeys(issues, ("delivered", 5, "S1"))
+    if fault == "third use":
+        proof["another"] = proof[first.id]
+    got = list(decisions._repeat_proofs(ticket, card, votes, issues, proof))
+    assert got == ([(first.id, 5)] if fault is None else [])
+
+
+def test_restoring_archived_quotes_does_not_ignore_other_snapshot_differences():
+    _, base = _shadow_ticket()
+    end = base.snapshots[-1]
+    old = replace(end, promises=(replace(end.promises[0], source_quote=""),))
+    assert decisions.reproduces([old], [end])
+    assert not decisions.reproduces([replace(old, error="timeout")], [end])
+    assert not decisions.reproduces([end], [old])
+
+
+def test_changed_questions_cannot_hide_a_dated_breach_even_if_gemini_reports_delivery():
+    opening = "I'll tell you the kiln location tomorrow."
+    conversation = _shadow_case()
+    conversation["messages"][1]["text"] = opening
+    conversation["messages"][-1]["at"] = "2017-11-03T11:00:00Z"
+    conversation["observed_at"] = "2017-11-04T20:00:00Z"
+    ticket = to_ticket(conversation)
+    make = MakeCommitment(Party.COMPANY, "location", opening, DayRef(1), "tomorrow")
+    reads = {"M1": real.Recorded(((), (make,), (), (), ()))}
+    base = real.reference_method(real.Ledger(0), recorded=reads).run(ticket)
+    scope = {"quote": opening, "result": "answer", "actions": [
+        {"quote": opening, "result": "answer", "timing": "tomorrow", "offset": 0}
+    ]}
+    context = replace(base, detail=base.detail | {
+        "rule": "scoped", "kinds": {"mendeley:2#0": scope}, "reviews": [],
+    })
+    arm = _decision_arm(ticket, context, decisions.DECISION_MODEL)
+    assert not arm.failure
+    decisions.validate_inputs(ticket, context, arm)
+    original_view = decisions.projected(ticket, base, [], ticket.end)
+    from duebook.bench.score import alerted_at
+
+    assert alerted_at(original_view.promises[0], original_view.checkpoint)
+    assert decisions.projected(ticket, context, [arm], ticket.end).promises[0].status == "fulfilled"
+    assert all(view == original_view for _, view in decisions.scoped_variants(
+        ticket, context, arm, ticket.end, context
+    ))

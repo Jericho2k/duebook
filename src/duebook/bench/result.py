@@ -22,7 +22,7 @@ individual source span to distinguish their actions.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime
 from enum import StrEnum
 
@@ -225,6 +225,20 @@ def from_card(
             Dispute(c.slot, tuple(f.value for f in sides), tuple(f.source.seq for f in sides))
         )
     return Snapshot(checkpoint, promises, facts, failed, tuple(disputes), error, offers)
+
+
+def reproduces(saved, replayed):
+    """Older journals lack source quotes. Compare every field they did record."""
+    if len(saved) != len(replayed):
+        return False
+    for old, new in zip(saved, replayed, strict=True):
+        if len(old.promises) != len(new.promises):
+            return False
+        promises = tuple(replace(p, source_quote=p.source_quote or c.source_quote)
+                         for p, c in zip(old.promises, new.promises, strict=True))
+        if replace(old, promises=promises) != new:
+            return False
+    return True
 
 
 def snapshot_of(raw: dict) -> Snapshot:
