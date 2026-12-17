@@ -1,5 +1,30 @@
 # Results: event memory against the baselines
 
+## Whole promises and conflicting evidence · 17 December 2026
+
+The revised shadow benchmark keeps the original promise available alongside
+the proposed parts. The parent needs its own judgment. Each part also needs
+distinct sentence evidence in the same reply. External work requires recipient
+confirmation. A complete answer spread over several replies or one sentence
+covering multiple parts can therefore remain unresolved.
+
+On the existing 24 synthetic validation tickets, forcing two parts and the
+same first sentence for every answer initially changed three undated parents.
+With the distinct evidence check, the same injection changed **zero**.
+The [mock counts](review/whole-promise-check.csv) cover 23 bundles and 46
+parts. Follow the forced split procedure below with the current scoped
+questions, including the whole promise. The endpoints were mocked.
+
+Replaying the [500 archived synthetic tickets](review/scoped-replay.csv)
+reproduced the previous deadline results. There were no newly lost breaches.
+The previously unmatched validation breach remains. Existing answers cannot
+measure accuracy for new parent or notification questions.
+
+In the combined projection, a blocked review and a partial resolution for
+the same promise and reply hold a conflicting delivery for review. A
+notification needs the trigger from the opening and a matching sentence
+reporting its occurrence. These checks do not change production behavior.
+
 ## Action-level evidence · 17 December 2026
 
 **Offline checks only.** DeepSeek still extracts the promises and Gemini
@@ -27,7 +52,7 @@ responses contain no separate judgments for the two registrations.
   status and review time, to `gemini_unique`. [Results by arm](review/scoped-replay.csv)
   include final changed-promise counts relative to that control. A deadline
   check counts one ticket and instant even when several promises are due.
-- The `scoped` configuration of the existing answer review asks for distinct
+- The original `scoped` configuration of the existing answer review asks for distinct
   literal spans and the promised outcome at opening. The paired reviewer
   addresses each span by parent ID and offset. A proposed timing phrase
   is only evidence. No child inherits a deadline, an alert or a closure.

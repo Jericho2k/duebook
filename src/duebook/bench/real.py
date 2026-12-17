@@ -451,10 +451,15 @@ def _paired_report(bundle, labels, record, baseline, outcomes):
             "It is diagnostic and cannot establish verified coverage.", "",
         ]
     counts, openings, split = defaultdict(Counter), defaultdict(Counter), defaultdict(Counter)
+    conflicts = []
     for case in bundle["cases"]:
         key, ticket = case["id"], to_ticket(case)
         a, b = arms[key, "deepseek"], arms[key, "gemini"]
         ids = {m["id"]: seq for seq, m in source_messages(case, ticket).items()}
+        if control[key].detail.get("scope_version") == 2:
+            for row in control[key].detail["reviews"]:
+                if row.get("partial") and row["decision"] == "blocked":
+                    conflicts.append((key, row["subject"]["id"], row["source"]))
         truth = {ids[c["opening"][0]["message_id"]] for c in labels[key]["commitments"]}
         for name, found in (("baseline", {p.seq for p in control[key].snapshots[-1].promises}),
                             ("deepseek", opening_positions([a])),
@@ -472,11 +477,16 @@ def _paired_report(bundle, labels, record, baseline, outcomes):
             for item in split_evidence(ticket, control[key], arm, ticket.end):
                 split[arm.method][item["effect"]] += 1
     if split:
-        notes.append("Separate item leads have no effect on parent status or deadlines.")
+        notes.append("A single item lead cannot close its parent or change a deadline.")
         for model, leads in split.items():
             summary = ", ".join(f"{n} {effect}" for effect, n in sorted(leads.items()))
             notes.append(f"- {model} recorded {summary}")
         notes.append("")
+    if conflicts:
+        notes.extend(["### Partial reports blocked during review", "",
+                      "Check the original action and reply before accepting delivery.", "",
+                      "| Ticket | Promise | Reply |", "|---|---|---|",
+                      *(f"| {key} | {cid} | {reply} |" for key, cid, reply in conflicts), ""])
     return "\n".join([
         "## Paired projections on frozen reads", "",
         "Provisional unless independently reviewed. Final notice counts cannot establish "

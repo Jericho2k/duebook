@@ -254,24 +254,28 @@ Use the full opening for shared actions or recipients. Choose the minimum result
 - unsure: ambiguous or inseparable obligations. Do not invent an outcome."""
 OUTCOME_SCHEMA = {
     **KIND_SCHEMA,
-    "properties": {"result": {"type": "string", "enum": OUTCOMES}},
+    "properties": {"result": {"type": "string", "enum": [
+        kind for kind in OUTCOMES if kind != "notification"]}},
     "required": ["result"],
 }
 SCOPE = OUTCOME + """
-Within the supplied promise, separate independently testable deliverables. Could one
-be kept while the other is still owed? Include each named recipient or object owed
-separately. Checking in order to give one update can be one undertaking. Do not
-split a single outcome into implementation steps. Distinguish promising to notify
-someone when a change happens (notification requiring news of that actual change)
-from promising to make the change (external) or simply report progress (update).
-For one action copy promise
-verbatim. For several, copy a distinct nonoverlapping identifying span of promise
-per action, in source order. Copy timing words from the opening only if they
-govern that action. Use empty timing if uncertain. Never compute a date.
-If inseparable, return one unsure action with the complete promise."""
+- notification: the obligation is to tell the recipient here when a specific event
+occurs. Ask whether someone else could cause the event and the sender could still
+keep the promise by communicating it. For "I'll alert you once the ferry docks",
+the arrival is the trigger, not additional work owed. Copy the exact trigger
+clause into timing. Operating the ferry is external. General news is an update.
+
+Only the final field, promise, defines the scope. Ignore other commitments in
+opening. Investigation to provide one update or finding is one undertaking.
+Split only independently owed outcomes, including separate objects or recipients.
+For one action return an empty quote to select the entire supplied promise.
+For several, copy a unique nonoverlapping span per action inside promise, in
+order. Never add a shared verb to a later span. Use timing only for exact
+governing words from the opening, otherwise empty. Never calculate a date.
+If inseparable or the trigger is unclear, return one unsure action."""
 PART = {
     **LINK_SCHEMA, "required": ["quote", "result", "timing"],
-    "properties": {"result": {"type": "string", "enum": [*OUTCOMES, "notification"]},
+    "properties": {"result": {"type": "string", "enum": OUTCOMES},
                    "quote": {"type": "string"}, "timing": {"type": "string"}},
 }
 SCOPE_SCHEMA = {
@@ -282,6 +286,7 @@ SCOPE_SCHEMA = {
 
 def _scope(reader, data):
     """Keep distinct source offsets for review. A split cannot inherit a close or date."""
+    data = {field: data[field] for field in ("earlier", "opening", "promise")}
     try:
         answer = reader.complete_json([
             {"role": "system", "content": SCOPE},
@@ -289,10 +294,10 @@ def _scope(reader, data):
         ], SCOPE_SCHEMA, "obligation_scope").data
     except ModelError:
         return {"result": "failed"}
-    return _validate_scope(answer, data["promise"], data["opening"])
+    return _validate_scope(answer, data["promise"], data["opening"], triggered=True)
 
 
-def _validate_scope(answer, quote, opening):
+def _validate_scope(answer, quote, opening, *, triggered=False):
     invalid = {"result": "invalid"}
     if not isinstance(answer, dict) or set(answer) != {"actions"}:
         return invalid
@@ -306,6 +311,10 @@ def _validate_scope(answer, quote, opening):
                 or part["result"] not in PART["properties"]["result"]["enum"]):
             return invalid
         span, timing = part["quote"], part["timing"]
+        if len(parts) == 1 and span == "":
+            span = quote
+        if triggered and part["result"] == "notification" and (not timing or timing not in quote):
+            return invalid
         start = quote.find(span)
         if (not span.strip() or quote.count(span) != 1 or start < end
                 or timing and (not timing.strip() or opening.count(timing) != 1)):
@@ -314,7 +323,7 @@ def _validate_scope(answer, quote, opening):
         if ((start and quote[start - 1].isalnum() and span[0].isalnum())
                 or (end < len(quote) and quote[end].isalnum() and span[-1].isalnum())):
             return invalid
-        actions.append({**part, "offset": opening.index(quote) + start})
+        actions.append({**part, "quote": span, "offset": opening.index(quote) + start})
     if len(actions) == 1 and actions[0]["quote"] != quote:
         return invalid
     result = actions[0]["result"] if len(actions) == 1 else "bundle"
@@ -749,6 +758,11 @@ class _Arrival:
         c = targets[key]
         row["decision"] = "blocked"
         prior = [p for p in proposals if isinstance(p, ResolveCommitment)]
+        if self.rule == "scoped" and any(
+            p.partial and p.commitment_id == key and p.evidence_id in ("", event.id)
+            for p in prior
+        ):
+            row["partial"] = True
         if (c.joint_with or c.disputes or not outcome.card.commitment(key).unresolved
                 or any(isinstance(p, ClaimPair) and key in p.ids for p in proposals)
                 or any(not _agrees(p, c, event, quote, kinds[key]) for p in prior)):
@@ -899,6 +913,7 @@ class AnswerReview:
             raise ValueError("outcome review altered the frozen control")
         return MethodRun.of(self.name, ticket, views, tally, failure, detail={
             "rule": self.rule, "kinds": review.kinds, "reviews": review.reviews,
+            **({"scope_version": 2} if self.rule == "scoped" else {}),
             "event_trace": trace,
             "providers": tally.providers, "unread": base.detail["unread"],
             "refused": [r.reason for r in result.refused],

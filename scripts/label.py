@@ -60,8 +60,10 @@ PAGE = r"""<!doctype html>
     <label>Action <input class="action" required></label>
     <label>What was promised? <select class="outcome-type"></select></label>
     <label>What would count as keeping it? <textarea class="criterion" rows="2"></textarea></label>
-    <small>Judge this from the opening. A new status can satisfy an update. A finding needs
-    a result. An artifact must be present. A report of external work is only a claim.
+    <small>Judge this from the opening. Record separate promises only for independently
+    owed results. A new status can satisfy an update. A notification needs news that the
+    promised trigger occurred. A finding needs a result. An artifact must be present.
+    A report of external work is only a claim. Cite the earliest sufficient evidence.
     If unsure, leave the state unknown.</small>
     <label>Owing side
       <select class="side"><option>company</option><option>customer</option></select></label>
@@ -335,7 +337,8 @@ fetch("/data").then(response => {
 
 
 class Labels:
-    def __init__(self, bundle_path: Path, path: Path, source_review: Path | None = None):
+    def __init__(self, bundle_path: Path, path: Path, source_review: Path | None = None,
+                 *, order: Path | None = None):
         bundle, bundle_sha = read_frozen(bundle_path)
         self.cases = {case["id"]: case for case in bundle["cases"]}
         if bundle["schema"] != 1 or not self.cases or any(
@@ -362,6 +365,17 @@ class Labels:
             ):
                 raise ValueError("label file does not match the frozen bundle")
             self.sheet = sheet
+        self.order = list(self.cases)
+        if order:
+            queue, _ = read_frozen(order)
+            self.order = queue["tickets"]
+            if (queue["bundle_sha256"] != bundle_sha or not isinstance(self.order, list)
+                    or sorted(self.order) != sorted(self.cases)):
+                raise ValueError("review order must cover the frozen bundle exactly once")
+            if source_review or any(
+                t["annotator"] == DRAFT_ANNOTATOR for t in self.sheet["tickets"]
+            ):
+                raise ValueError("blind review requires a separate sheet and public turns only")
 
     def messages(self, case):
         eligible = {m["id"]: m for m in case["messages"]}
@@ -374,15 +388,16 @@ class Labels:
             }
 
     def data(self):
+        labels = {t["ticket_id"]: t for t in self.sheet["tickets"]}
         return {
             "cases": [
                 {
-                    "id": case["id"],
-                    "messages": list(self.messages(case)),
+                    "id": key,
+                    "messages": list(self.messages(self.cases[key])),
                 }
-                for case in self.cases.values()
+                for key in self.order
             ],
-            "labels": self.sheet,
+            "labels": self.sheet | {"tickets": [labels[key] for key in self.order]},
             "states": sorted(STATES),
             "outcomes": OUTCOMES,
             "unclear": sorted(UNCLEAR),
@@ -465,8 +480,11 @@ if __name__ == "__main__":
     parser.add_argument("bundle", type=Path)
     parser.add_argument("labels", type=Path)
     parser.add_argument("--source-review", type=Path)
+    parser.add_argument("--order", type=Path, help="frozen blind review order")
+    parser.add_argument("--port", type=int, default=8765)
     args = parser.parse_args()
     try:
-        run_server(Labels(args.bundle, args.labels, args.source_review))
+        labels = Labels(args.bundle, args.labels, args.source_review, order=args.order)
+        run_server(labels, args.port)
     except (OSError, ValueError, KeyError) as error:
         parser.error(str(error))

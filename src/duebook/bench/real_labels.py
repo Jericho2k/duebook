@@ -13,7 +13,7 @@ from .real_sources import instant, source_messages, to_ticket
 from .result import PromiseStatus
 from .score import Counts, alerted_at, match, same_deadline
 
-OUTCOMES = ("update", "answer", "finding", "artifact", "external", "unsure")
+OUTCOMES = ("update", "notification", "answer", "finding", "artifact", "external", "unsure")
 STATES = {"open_observed", "claimed", "fulfilled", "cancelled", "superseded", "unknown"}
 UNCLEAR = {"identity", "ownership", "conditional", "other"}
 DRAFT_ANNOTATOR = "codex-gpt"

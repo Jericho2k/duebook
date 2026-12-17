@@ -149,6 +149,25 @@ def test_reviewed_deadline_uses_the_card_at_the_cutoff(result, reported, count):
         validate(case, label)
 
 
+def test_blind_order_hides_selection_reasons_and_preserves_canonical_label_order(tmp_path):
+    source, sheet, order = (tmp_path / name for name in ("source", "labels", "order"))
+    write(source, {"schema": 1, "cases": [case(), case() | {"id": "M2"}]})
+    queue = dict(bundle_sha256=digest(source), tickets=["M2", "M1"], reason="hidden")
+    write(order, queue)
+    page = Labels(source, sheet, order=order)
+    payload = page.data()
+    assert "hidden" not in json.dumps(payload)
+    assert [c["id"] for c in payload["cases"]] == ["M2", "M1"]
+    first = payload["labels"]["tickets"][0]
+    assert first["ticket_id"] == "M2"
+    page.save(first, first | {"review": "complete", "annotator": "R"})
+    assert [t["review"] for t in read(sheet)["tickets"]] == ["pending", "complete"]
+    assert "notification" in Labels(source, sheet, order=order).data()["outcomes"]
+    write(order, queue | {"tickets": ["M1", "M1"]}, overwrite=True)
+    with pytest.raises(ValueError, match="exactly once"):
+        Labels(source, sheet, order=order)
+
+
 def test_labeling_page_writes_the_validated_annotation_sheet(tmp_path):
     conversation = case()
     promise, confirmation = "I'll check today.", "I got the update."
@@ -343,8 +362,13 @@ def _shadow_case():
     return conversation
 
 
-def _shadow_ticket():
-    ticket = to_ticket(_shadow_case())
+def _shadow_ticket(opening=None, reply=None):
+    conversation = _shadow_case()
+    if opening:
+        conversation["messages"][1]["text"] = opening
+    if reply:
+        conversation["messages"][-1]["text"] = reply
+    ticket = to_ticket(conversation)
     p = MakeCommitment(Party.COMPANY, "supply kiln location", ticket.events[1].text)
     recorded = {ticket.ticket_id: real.Recorded(((), (p,), (), (), ()))}
     base = real.reference_method(real.Ledger(0), recorded=recorded).run(ticket)
@@ -1209,18 +1233,21 @@ def test_scoped_opening_addresses_each_item_without_copying_the_deadline_or_clos
     ticket = replace(ticket, events=tuple(events))
     decisions.validate_inputs(ticket, run)
     _, ids, state, batch = list(decisions.batches(ticket, run))[-1]
-    assert list(ids.values()) == [
+    assert list(ids.values()) == ["mendeley:2#0"] + [
         f"mendeley:2#0@{opening.index(word)}" for word in ("kiln", "press")
     ]
-    assert state["obligations"]["P2"] == [2, "company", "press", "external"]
-    assert "effect_P1" in batch and "effect_P2" in batch
+    assert state["obligations"]["P1"] == [2, "company", opening, "bundle"]
+    assert state["obligations"]["P3"] == [2, "company", "press", "external"]
+    assert state["part_of"] == {"P2": "P1", "P3": "P1"}
+    assert "mendeley:" not in json.dumps(state)
+    assert "effect_P1" in batch and "effect_P3" in batch
     # A company can claim work on one sibling. The parent's deadline stays intact.
     rows = []
     for event, ids, _, batch in decisions.batches(ticket, run):
         answers = {k: {"choice": "none"} for k in batch}
         if event.seq == events[-1].seq:
-            answers["effect_P1"] = {"choice": "claimed"}
-            answers["link_P1"] = {"choice": "S1"}
+            answers["effect_P2"] = {"choice": "claimed"}
+            answers["link_P2"] = {"choice": "S1"}
         rows.append({"seq": event.seq, "ids": ids, "answers": answers})
     arm = replace(run, method="deepseek", detail={"decisions": rows})
     items = decisions.split_evidence(ticket, run, arm, ticket.end)
@@ -1230,6 +1257,69 @@ def test_scoped_opening_addresses_each_item_without_copying_the_deadline_or_clos
         base.snapshots[-1].promises
     )
     assert run.snapshots == base.snapshots
+
+
+@pytest.mark.parametrize("missing", [
+    None, "P1", "P2", "P3", "distinct proof", "recipient confirmation",
+])
+def test_whole_reply_needs_direct_parent_and_every_part_in_the_same_message(missing):
+    ticket, base = _shadow_ticket("I'll send city and district.", "City Bremen. District Mitte.")
+    (c,) = decode_card(base.detail["event_trace"][-1]["card"]).commitments
+    quote = c.source.quote
+    actions = [dict(quote=w, offset=ticket.events[c.source.seq-1].text.index(w),
+                    result="answer", timing="") for w in ("city", "district")]
+    if missing == "recipient confirmation":
+        actions[-1]["result"] = "external"
+    scope = dict(result="bundle", actions=actions, quote=quote)
+    base = replace(base, detail=base.detail | dict(
+        rule="scoped", scope_version=2, kinds={c.id: scope}, reviews=[]))
+    arm = _decision_arm(ticket, base, decisions.DECISION_MODEL)
+    answers = arm.detail["decisions"][-1]["answers"]
+    for key in ("P1", "P2", "P3"):
+        link = "S2" if key == "P3" and missing != "distinct proof" else "S1"
+        for field, yes in (("effect_", "delivered"), ("link_", link)):
+            vote = "none" if key == missing else yes
+            answers[field + key] = dict(type="choice", choice=vote, probabilities={vote: 1})
+    decisions.validate_inputs(ticket, base, arm)
+    result = dict(decisions.scoped_variants(ticket, base, arm, ticket.end, base))
+    assert result["gemini_repeats"].promises[0].closed_seq == (None if missing else 5)
+
+
+@pytest.mark.parametrize("event_link", ["none", "S2", "S1"])
+def test_notification_requires_a_matching_trigger_in_the_delivery_sentence(event_link):
+    opening = "I'll notify you once the kiln reaches the port."
+    reply = "The kiln just reached Bremen port. Customs inspection is pending."
+    trigger = "once the kiln reaches the port"
+
+    class Reader:
+        def complete_json(self, messages, schema, name):
+            assert name == "obligation_scope"
+            assert list(json.loads(messages[1]["content"]))[-1] == "promise"
+            return Completion({"actions": [
+                dict(quote="", result="notification", timing=trigger)
+            ]}, real.Usage(calls=1))
+
+    _, base = _arrival(Reader(), opening=opening, reply=reply, rule="scoped")
+    ticket, _ = _shadow_ticket(opening, reply)
+    _, _, state, batch = list(decisions.batches(ticket, base))[-1]
+    assert state["obligations"]["P1"] == [2, "company", opening, "notification", trigger]
+    assert "event_P1" in batch
+    arm = _decision_arm(ticket, base, decisions.DECISION_MODEL)
+    arm.detail["decisions"][-1]["answers"]["event_P1"] = dict(
+        type="choice", choice=event_link, probabilities={event_link: 1})
+    decisions.validate_inputs(ticket, base, arm)
+    got = dict(decisions.scoped_variants(ticket, base, arm, ticket.end, base))
+    assert got["gemini_repeats"].promises[0].closed_seq == (5 if event_link == "S1" else None)
+
+
+@pytest.mark.parametrize("timing", ["", "once paid", "on arrival"])
+def test_notification_trigger_must_be_grounded_in_this_promise(timing):
+    from duebook.bench.evidence import _validate_scope
+
+    quote = "I'll tell you when the barge docks."
+    actions = [dict(quote="", result="notification", timing=timing)]
+    assert _validate_scope({"actions": actions}, quote, quote + " Call on arrival.",
+                           triggered=True)["result"] == "invalid"
 
 
 @pytest.mark.parametrize("spans", [
@@ -1246,7 +1336,7 @@ def test_action_scopes_require_distinct_ordered_verbatim_sources(spans):
     assert result["result"] == "invalid"
 
 
-def _scoped_news():
+def _scoped_news(prior=()):
     class Reader(_ContextJudge):
         def complete_json(self, messages, schema, name="output"):
             if name == "obligation_scope":
@@ -1258,7 +1348,7 @@ def _scoped_news():
 
     opening = "We'll get back to you about this."
     reply = "Thanks. The jade kiln passed inspection. Could you send a photo?"
-    base, context = _arrival(Reader(), opening=opening, reply=reply, rule="scoped")
+    base, context = _arrival(Reader(), opening=opening, reply=reply, rule="scoped", prior=prior)
     assert base.snapshots == context.snapshots
     ticket = to_ticket(_shadow_case())
     first, source, handoff, question, last = ticket.events
@@ -1269,6 +1359,25 @@ def _scoped_news():
     for k, v in (("effect_P1", "progress"), ("link_P1", "S2")):
         answers[k] = {"choice": v, "type": "choice", "probabilities": {v: .98}}
     return ticket, context, run
+
+
+@pytest.mark.parametrize("target", ["mendeley:2#0", "other"])
+def test_blocked_partial_and_delivery_on_same_target_and_source_require_review(target):
+    partial = ResolveCommitment(target, "passed inspection", partial=True)
+    ticket, context, run = _scoped_news((partial,))
+    run.detail["decisions"][-1]["answers"]["effect_P1"] = {
+        "choice": "delivered", "type": "choice", "probabilities": {"delivered": 1}}
+    decisions.validate_inputs(ticket, context, run)
+    assert context.detail["reviews"][0]["decision"] == "blocked"
+    for _, view in decisions.scoped_variants(ticket, context, run, ticket.end, context):
+        (promise,) = view.promises
+        if target == "other":
+            assert promise.status == "fulfilled"
+        else:
+            assert promise.status == "open" and 5 in promise.suggested
+    before = ticket.events[-2].at
+    assert all(not view.promises[0].suggested for _, view in decisions.scoped_variants(
+        ticket, context, run, before, context))
 
 
 def test_new_information_can_fulfill_an_update_with_three_matching_sources():

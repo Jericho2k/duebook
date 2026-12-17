@@ -232,6 +232,29 @@ source message does not establish that the quoted passage is sufficient.
 
 ## On-arrival comparisons
 
+For a blind review in a different order, pass `--order order.json` to
+`scripts/label.py`. Use a separate blank sheet. The order file contains
+`bundle_sha256` and `tickets`, a permutation of all frozen ticket IDs.
+Only the display order changes. Mix difficult cases with controls and keep
+the selection reasons, drafts and predictions away from reviewers. The
+editor rejects a draft sheet or extra source context in this mode.
+Compare the completed sheet using `--reviewed-labels` on the same saved
+run. A subset chosen for disagreements cannot estimate overall accuracy.
+
+Current `scoped` reads record scope version 2. A single empty action quote
+selects the exact supplied promise. Each part of a split needs a distinct
+literal span. The paired batch keeps a whole target and a local mapping
+from parts to that target. Archived decisions retain their original
+question set. Never attach old judgments to a new batch.
+
+For notifications, select the event clause in the promise. A separate
+question asks which reply sentence reports that the event happened.
+The event and delivery answers must agree on the sentence. This is a
+consistency check within one model response. It cannot verify an external
+action. Review blocked partial reports against the linked opening and
+reply even if both models agree. The outcome and repeat projections keep
+the original dated decisions.
+
 For the same commands above, set `shadow_rule` in the scoped approval to
 `0012` for answer review or `0013` for outcome, collective report and
 dispute review. The source hash must still match. These comparisons replay
