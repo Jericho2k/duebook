@@ -30,18 +30,23 @@ from contextlib import nullcontext
 from dataclasses import dataclass, field, replace
 
 from ...events import MessagePosted
-from ...extract.client import DEFAULT_MODEL
+from ...extract.client import DEFAULT_MODEL, ChatClient
 from ...extract.cost import PRICES
 from ...extract.extractor import JsonModel
 from ...temporal import WorkCalendar
 from ..generate import SimTicket
 from ..meter import Ledger, Meter
 from ..methods import MethodRun
+from ..real_labels import OUTCOMES
 from ..result import Checkpoint, Moment, Snapshot, checkpoints
 from .answer import (
     ANSWER_SCHEMA,
+    CRITERION,
+    JUDGE,
     LEDGER,
     LEDGER_SCHEMA,
+    _obj,
+    judgment_schema,
     parse_answer,
     parse_ledger,
     question,
@@ -49,17 +54,119 @@ from .answer import (
 )
 
 LEDGER_TOKENS = 4096
+STAGES = ("criterion", "plain", "explicit")
+TEST_SCHEMA = _obj({"criterion": {"type": "string"},
+                    "kind": {"type": "string", "enum": list(OUTCOMES)}})
+
+
+def _public_events(ticket):
+    for event in ticket.events:
+        if isinstance(event, MessagePosted) and event.public and event.text.strip():
+            yield event, [event.seq, event.author.side.value, event.text]
+
+
+def public_turns(ticket):
+    return [turn for _, turn in _public_events(ticket)]
+
+
+def known_input(target, turns, stage, test=None):
+    """Only the opening prefix can define the test. The two judges differ by one field."""
+    data = {"target": target, "turns": turns}
+    if stage == "criterion":
+        data["turns"] = [t for t in turns if t[0] <= target["opening"]]
+        instructions, schema = CRITERION, TEST_SCHEMA
+    else:
+        instructions, schema = JUDGE, judgment_schema(target, turns)
+        data["choices"] = schema["properties"]["decision"]["enum"]
+        if stage == "explicit":
+            data["test"] = test
+    messages = [{"role": "system", "content": instructions},
+                {"role": "user", "content": json.dumps(data, ensure_ascii=False)}]
+    raw = json.dumps([messages, schema], sort_keys=True, ensure_ascii=False).encode()
+    return messages, schema, hashlib.sha256(raw).hexdigest(), len(raw)
+
+
+@dataclass(slots=True)
+class KnownPromises:
+    """Measure final interpretation independently of discovery and alert policy."""
+
+    model: ChatClient
+    ledger: Ledger
+    targets: dict
+    name = "criteria"
+
+    def run(self, ticket):
+        meter = Meter(self.model, self.ledger, answering=True)
+        turns = public_turns(ticket)
+        rows = []
+        failure = None
+        try:
+            for target in self.targets[ticket.ticket_id]:
+                if target["opening"] == turns[-1][0]:
+                    continue
+                row = {}
+                for stage in STAGES:
+                    messages, schema, digest, size = known_input(
+                        target, turns, stage, row.get("criterion"))
+                    with self.ledger.reserve(ledger_bound(size, self.model.max_tokens)):
+                        result = meter.complete_json(messages, schema, stage)
+                        cost = result.usage.reported_usd
+                        if cost is None or not math.isfinite(cost) or cost < 0:
+                            raise ValueError("unusable charge")
+                    row[stage] = result.data
+                    row[stage + "_sha256"] = digest
+                rows.append(row)
+        except Exception as error:
+            failure = type(error).__name__
+        return MethodRun.of(self.name, ticket, (), meter.tally, failure,
+                            {"answers": rows, "providers": meter.tally.providers})
+
+
+def known_answers(ticket, targets, run):
+    """Reconstruct both arms, including the no-follow-up cases, without another call."""
+    turns = public_turns(ticket)
+    rows = iter(run.detail["answers"])
+    if (run.failure or run.method != KnownPromises.name or run.ticket_id != ticket.ticket_id
+            or run.usage.calls != len(STAGES) * len(run.detail["answers"])):
+        raise ValueError("incomplete criteria review")
+    for key, target in targets.items():
+        opening = target["opening"]
+        if opening == turns[-1][0]:
+            yield key, {"plain": ("open", 0), "explicit": ("open", 0)}
+            continue
+        row = next(rows, None)
+        if row is None:
+            raise ValueError("missing criteria judgment")
+        test = row["criterion"]
+        if (test["kind"] not in OUTCOMES or not isinstance(test["criterion"], str)
+                or not test["criterion"].strip()):
+            raise ValueError("invalid acceptance test")
+        answers = {}
+        for stage in STAGES:
+            _, schema, digest, _ = known_input(target, turns, stage, test)
+            if digest != row[stage + "_sha256"]:
+                raise ValueError("different criteria input")
+            if stage == "criterion":
+                continue
+            decision = row[stage]["decision"]
+            if decision not in schema["properties"]["decision"]["enum"]:
+                raise ValueError("invalid criteria judgment")
+            effect, seq = decision.split()
+            if effect in ("delivered", "confirmed"):
+                effect = "fulfilled"
+            answers[stage] = (effect, int(seq))
+        yield key, answers
+    if next(rows, None) is not None:
+        raise ValueError("extra criteria judgment")
 
 
 def ledger_inputs(ticket):
     """Public conversation only. No identifiers, card, annotations or future cutoffs."""
     public = {}
     turns = []
-    for event in ticket.events:
-        if not isinstance(event, MessagePosted) or not event.public or not event.text.strip():
-            continue
+    for event, turn in _public_events(ticket):
         public[event.seq] = event
-        turns.append([event.seq, event.author.side.value, event.text])
+        turns.append(turn)
         messages = [{"role": "system", "content": LEDGER},
                     {"role": "user", "content": json.dumps(turns, ensure_ascii=False)}]
         data = json.dumps([messages, LEDGER_SCHEMA], sort_keys=True, ensure_ascii=False).encode()
@@ -67,9 +174,9 @@ def ledger_inputs(ticket):
                hashlib.sha256(data).hexdigest(), len(data))
 
 
-def ledger_bound(size):
+def ledger_bound(size, max_tokens=LEDGER_TOKENS):
     price = PRICES[DEFAULT_MODEL]
-    return ((size + 1024) * price.input_per_m + LEDGER_TOKENS * price.output_per_m) / 1e6
+    return ((size + 1024) * price.input_per_m + max_tokens * price.output_per_m) / 1e6
 
 
 def ledger_snapshots(ticket, run, cal):

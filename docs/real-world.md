@@ -269,6 +269,37 @@ precision. Inspect added and missing alerts individually. The guarded
 projection preserves the frozen reader's dated states, while the
 ledger must rediscover each promise and its deadline.
 
+## Fulfillment with supplied promises
+
+Use the frozen scoped reader and its paired judgments as in the ledger
+comparison. Supply each eligible action's first turn, owing side and draft
+action description. Check descriptions for hindsight before collecting
+new labels. The runner withholds outcome labels, deadlines, annotated
+proof, restatements, private identifiers and control predictions.
+
+Run `real estimate BUNDLE --criteria LABELS`. For a separately approved run
+set `shadow_rule` to `criteria`, include this estimate and bind the same
+bundle, label sheet, scoped and paired file hashes as for the ledger.
+Use `real run BUNDLE --labels LABELS --shadow-of SCOPED --paired-run PAIRED
+--approval APPROVAL --max-usd CAP --out RESULT`. Keep all outputs local.
+Rescore with `real report BUNDLE --labels LABELS --shadow-of SCOPED
+--paired-run PAIRED --run RESULT --out REPORT`. A changed opening or action
+requires new inference. A change to proof alone can be scored offline.
+
+The criterion writer sees public messages only through the opening.
+Two independent calls to the same judge then see the supplied action and
+the public conversation through observation. Only one receives the written
+criterion. Each selects an effect and a role-compatible later source turn
+or leaves the action open or uncertain. With no subsequent message both
+leave it open without a call. Replay verifies each input including the
+generated criterion.
+
+Compare exact states on actions with subsequent messages, then compare
+fulfillment with its evidence. Check both on the common subset with unique
+frozen matches. Only the two supplied-action arms isolate the effect of
+criteria. Their final judgments bypass discovery and reduction and cannot
+measure when a live alert would be safe to suppress.
+
 ## On-arrival comparisons
 
 For a blind review in a different order, pass `--order order.json` to

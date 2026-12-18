@@ -22,10 +22,15 @@ from ..store.codec import decode_card
 from ..temporal import WorkCalendar
 from .baselines.full_context import (
     LEDGER_TOKENS,
+    STAGES,
     FullContext,
+    KnownPromises,
+    known_answers,
+    known_input,
     ledger_bound,
     ledger_inputs,
     ledger_snapshots,
+    public_turns,
 )
 from .decisions import DecisionReview, decision_client, opening_positions, split_evidence, variants
 from .evidence import AnswerReview, EvidenceReview
@@ -49,7 +54,7 @@ from .score import Counts
 
 ROUTE = "OpenRouter / DeepInfra FP8 / " + DEFAULT_MODEL
 PAIRED_ROUTE = ROUTE + " + Google Vertex global / " + DECISION_MODEL
-SHADOW = {"paired": DecisionReview, "ledger": FullContext,
+SHADOW = {"paired": DecisionReview, "ledger": FullContext, "criteria": KnownPromises,
           "0011": EvidenceReview, "0012": AnswerReview,
           "0013": AnswerReview, "context": AnswerReview, "openings": AnswerReview,
           "scoped": AnswerReview}
@@ -109,6 +114,41 @@ def ledger_estimate(bundle):
             "expected_usd": sum((size / 3 * price.input_per_m + 300 * price.output_per_m)
                                 / 1e6 for _, size in rows),
             "stress_usd": sum(ledger_bound(size) for _, size in rows)}
+
+
+def known_targets(case, label):
+    """Keep only the first source, side and action. Never forward a label record."""
+    messages = source_messages(case, to_ticket(case))
+    ids = {m["id"]: i for i, m in messages.items()}
+    excluded = {a["evidence"][0]["message_id"] for a in label["ambiguous"]
+                if a["kind"] in ("identity", "ownership")}
+    targets = {}
+    for c in label["commitments"]:
+        first = c["opening"][0]["message_id"]
+        if first not in excluded:
+            targets[c["id"]] = {"opening": ids[first], "side": c["owner_side"],
+                                "action": c["action"]}
+    return targets
+
+
+def criteria_estimate(bundle, labels):
+    hashes, size = [], 0
+    for case in bundle["cases"]:
+        turns = public_turns(to_ticket(case))
+        for target in known_targets(case, labels[case["id"]]).values():
+            if target["opening"] not in {t[0] for t in turns}:
+                raise ValueError("unavailable opening")
+            if target["opening"] == turns[-1][0]:
+                continue
+            for stage in STAGES:
+                _, _, digest, n = known_input(target, turns, stage)
+                hashes.append(digest)
+                size += n
+    price = PRICES[DEFAULT_MODEL]
+    return {"route": ROUTE, "calls": len(hashes), "max_tokens": 384,
+            "inputs_sha256": hashlib.sha256("".join(hashes).encode()).hexdigest(),
+            "expected_usd": ((size / 3 + 50 * len(hashes)) * price.input_per_m
+                             + 70 * len(hashes) * price.output_per_m) / 1e6}
 
 
 def annotation_sheet(bundle, bundle_sha):
@@ -201,15 +241,20 @@ def live(bundle, labels_path, bundle_sha, approval, max_usd, out, baseline=None,
     labels, labels_sha = read_frozen(labels_path)
     paired = approval.get("shadow_rule") == "paired"
     simple = approval.get("shadow_rule") == "ledger"
-    if paired_run and not simple:
-        raise ValueError("--paired-run requires a ledger approval")
+    criteria = approval.get("shadow_rule") == "criteria"
+    if paired_run and not (simple or criteria):
+        raise ValueError("--paired-run requires a ledger or criteria approval")
     route = PAIRED_ROUTE if paired else ROUTE
     if paired:
         projection = paired_estimate(bundle)
     if simple:
         projection = ledger_estimate(bundle)
+    if criteria:
+        indexed = reviewed(bundle, labels, bundle_sha)
+        projection = criteria_estimate(bundle, indexed)
     preflight(bundle_sha, labels_sha, approval, projection, max_usd, route)
-    indexed = reviewed(bundle, labels, bundle_sha)
+    if not criteria:
+        indexed = reviewed(bundle, labels, bundle_sha)
     metadata = {}
     if baseline:
         record, sha = read_frozen(baseline)
@@ -225,10 +270,10 @@ def live(bundle, labels_path, bundle_sha, approval, max_usd, out, baseline=None,
         metadata = {"shadow_of": sha, "shadow_rule": rule}
     elif approval.get("shadow_of") or "shadow_rule" in approval:
         raise ValueError("approval covers shadow reviews only")
-    if simple:
+    if simple or criteria:
         if (not paired_run or record.get("shadow_rule") != "scoped"
                 or any(r.detail.get("rule") != "scoped" for r in frozen.values())):
-            raise ValueError("ledger needs frozen scoped and paired runs")
+            raise ValueError(f"{rule} needs frozen scoped and paired runs")
         judgments, digest = read_frozen(paired_run)
         if approval.get("paired_sha256") != digest:
             raise ValueError("unapproved paired comparison")
@@ -243,7 +288,13 @@ def live(bundle, labels_path, bundle_sha, approval, max_usd, out, baseline=None,
     # An interrupted run keeps its partial journal. Reusing its name would reset the spend ledger.
     journal.touch(exist_ok=False, mode=0o600)
     ledger = Ledger(max_usd, PRICES[DEFAULT_MODEL])
-    if simple:
+    if criteria:
+        client = decision_client(os.environ["DUEBOOK_OPENROUTER_API_KEY"], DEFAULT_MODEL)
+        targets = {c["id"]: list(known_targets(c, indexed[c["id"]]).values())
+                   for c in bundle["cases"]}
+        methods = [KnownPromises(replace(client, max_tokens=projection["max_tokens"]),
+                                 ledger, targets)]
+    elif simple:
         client = decision_client(os.environ["DUEBOOK_OPENROUTER_API_KEY"], DEFAULT_MODEL)
         methods = [FullContext(replace(client, max_tokens=LEDGER_TOKENS),
                                ledger, CALENDAR, name="ledger")]
@@ -258,7 +309,7 @@ def live(bundle, labels_path, bundle_sha, approval, max_usd, out, baseline=None,
                       else EvidenceReview(method, frozen))
         methods = [method]
     started = time.perf_counter()
-    runs = run_all(methods, [to_ticket(c) for c in bundle["cases"]], 4 if paired else 1,
+    runs = run_all(methods, [to_ticket(c) for c in bundle["cases"]], 4 if paired or criteria else 1,
                    journal=journal)
     write(
         out,
@@ -455,7 +506,92 @@ def _shadow_report(bundle, labels, record, baseline):
     ])
 
 
-def _paired_report(bundle, labels, record, baseline, outcomes, simple=None):
+def _known_report(bundle, labels, runs, controls):
+    counts = defaultdict(Counter)
+    lines = []
+    for case in bundle["cases"]:
+        key, ticket = case["id"], to_ticket(case)
+        targets = known_targets(case, labels[key])
+        truth = {c["id"]: c for c in labels[key]["commitments"]}
+        ids = {m["id"]: i for i, m in source_messages(case, ticket).items()}
+        multiplicity = Counter((t["opening"], t["side"]) for t in targets.values())
+        for name, snap in controls[key].items():
+            _, fields, errors = compare(case, labels[key], snap)
+            counts[name].update(fields)
+            counts[name]["unsupported_fulfillment"] += sum(
+                kind == "unsupported_fulfillment" for kind, _ in errors)
+        for cid, answers in known_answers(ticket, targets, runs[key]):
+            t, ref = targets[cid], truth[cid]["fulfillment"]
+            state = "open" if ref["state"] == "open_observed" else ref["state"]
+            sources = [ids[m["message_id"]] for m in ref["evidence"]]
+            seq, side = t["opening"], t["side"]
+            for name, snap in controls[key].items():
+                matches = [p for p in snap.promises if p.seq == seq and p.side.value == side
+                           and p.activated_seq is None]
+                answers[name] = ((matches[0].status.value, matches[0].closed_seq or 0)
+                                 if len(matches) == multiplicity[seq, side] == 1
+                                 else ("unmatched", 0))
+            common = answers["baseline"][0] != "unmatched"
+            for name, (status, proof) in answers.items():
+                m = counts[name]
+                right = state == status
+                sourced = right and state == "fulfilled" and proof in sources
+                if name not in controls[key]:
+                    m["status_right"] += right
+                    m["expected_states"] += state != "unknown"
+                    m["expected_fulfillments"] += state == "fulfilled"
+                    m["fulfilled_with_evidence"] += sourced
+                    if status == "fulfilled" and not right:
+                        m["unverified_fulfillments" if state == "unknown"
+                          else "unsupported_fulfillment"] += 1
+                if common:
+                    m["common"] += state == "fulfilled"
+                    m["common_right"] += sourced
+                if seq < max(ids.values()) and state != "unknown":
+                    m["later"] += 1
+                    m["later_right"] += right
+                    if common:
+                        m["common_later"] += 1
+                        m["common_later_right"] += right
+                m["recognized"] += right and state == "fulfilled"
+                m["wrong_source"] += right and state == "fulfilled" and not sourced
+                m["unsure"] += status == "unsure"
+            cells = [f"{answers[n][0]} {answers[n][1] or '—'}"
+                     for n in ("baseline", "gemini_repeats", "plain", "explicit")]
+            lines.append(f"| {key} | {cid} | {seq} | {state} {sources} | "
+                         + " | ".join(cells) + " |")
+    usage = sum((r.usage for r in runs.values()), Usage())
+    return "\n".join([
+        "## Fulfillment with supplied promises", "",
+        f"{len(runs)} tickets, {len(lines)} actions, {usage.calls} requests, "
+        f"${usage.reported_usd or 0:.6f} reported. Provisional with draft labels.", "",
+        "Plain and explicit receive the same labeled action and public conversation. "
+        "Explicit also receives a criterion generated at opening. Both keep last-turn "
+        "actions open. This measures final judgments only. No alert decisions are tested.", "",
+        "Recognized counts fulfilled actions with the right state. Proof also requires the "
+        "reference source turn. Common restricts each score to unique matches in the frozen "
+        "reader. Only supplied actions identify siblings directly. "
+        "Contradicted counts fulfillments against known other states. Unverified includes "
+        "unknown or unassignable outcomes. Wrong source counts true fulfillments attributed "
+        "to a different turn. Uncertainty earns no credit.", "",
+        "| Method | States | With later replies | Common with replies | Recognized | "
+        "Proof | Common proof | "
+        "Contradicted | Unverified | Wrong source | Unsure |",
+        "|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|",
+        *(f"| {name} | {m['status_right']}/{m['expected_states']} | "
+          f"{m['later_right']}/{m['later']} | "
+          f"{m['common_later_right']}/{m['common_later']} | "
+          f"{m['recognized']}/{m['expected_fulfillments']} | "
+          f"{m['fulfilled_with_evidence']}/{m['expected_fulfillments']} | "
+          f"{m['common_right']}/{m['common']} | {m['unsupported_fulfillment']} | "
+          f"{m['unverified_fulfillments']} | {m['wrong_source']} | {m['unsure']} |"
+          for name, m in counts.items()), "",
+        "| Ticket | Action | Opening | Reference | Baseline | Guarded Gemini | Plain | Explicit |",
+        "|---|---|---:|---|---|---|---|---|", *lines, "",
+    ])
+
+
+def _paired_report(bundle, labels, record, baseline, outcomes, simple=None, criteria=None):
     original, sha = read_frozen(baseline)
     if (record.get("shadow_rule") != "paired" or record["shadow_of"] != sha
             or record["route"] != PAIRED_ROUTE
@@ -466,8 +602,8 @@ def _paired_report(bundle, labels, record, baseline, outcomes, simple=None):
     arms = {(r["ticket"], r["method"]): run_of(r) for r in record["runs"]}
     expected = {(key, method) for key in labels for method in ("deepseek", "gemini")}
     if (set(control) != set(labels) or len(control) != len(original["runs"])
-            or simple is not None and any(r.detail.get("rule") != "scoped"
-                                          for r in control.values())
+            or (simple is not None or criteria is not None)
+            and any(r.detail.get("rule") != "scoped" for r in control.values())
             or set(arms) != expected or len(arms) != len(record["runs"])
             or any(r.failure for r in (*arms.values(), *control.values()))):
         raise ValueError("incomplete paired comparison")
@@ -495,6 +631,7 @@ def _paired_report(bundle, labels, record, baseline, outcomes, simple=None):
     counts, openings, split = defaultdict(Counter), defaultdict(Counter), defaultdict(Counter)
     audit, changes = defaultdict(Counter), []
     conflicts = []
+    controls = {}
     for case in bundle["cases"]:
         key, ticket = case["id"], to_ticket(case)
         a, b = arms[key, "deepseek"], arms[key, "gemini"]
@@ -511,6 +648,9 @@ def _paired_report(bundle, labels, record, baseline, outcomes, simple=None):
             openings[name].update(hits=len(truth & found), extra=len(found - truth),
                                   missed=len(truth - found))
         views = dict(variants(ticket, control[key], a, b, ticket.end, context=context.get(key)))
+        if criteria is not None:
+            controls[key] = {n: views[n] for n in ("baseline", "gemini_repeats")}
+            continue
         timelines = {}
         if control[key].detail.get("rule") == "scoped":
             frames = [from_card(decode_card(f["card"]), Checkpoint(
@@ -541,6 +681,8 @@ def _paired_report(bundle, labels, record, baseline, outcomes, simple=None):
         for arm in (a, b):
             for item in split_evidence(ticket, control[key], arm, ticket.end):
                 split[arm.method][item["effect"]] += 1
+    if criteria is not None:
+        return _known_report(bundle, labels, criteria, controls)
     if split:
         notes.append("A single item lead cannot close its parent or change a deadline.")
         for model, leads in split.items():
@@ -608,23 +750,29 @@ def _alert_sources(alerts):
 
 
 def report(bundle, labels, record, baseline=None, outcomes=None, paired_run=None):
-    if record.get("shadow_rule") == "ledger":
+    rule = record.get("shadow_rule")
+    if rule in ("ledger", "criteria"):
         if not paired_run or not baseline or outcomes:
-            raise ValueError("ledger report needs --shadow-of and --paired-run only")
+            raise ValueError(f"{rule} report needs --shadow-of and --paired-run only")
         judgments, digest = read_frozen(paired_run)
         simple = {r["ticket"]: run_of(r) for r in record["runs"]}
+        estimate = (criteria_estimate(bundle, labels) if rule == "criteria"
+                    else ledger_estimate(bundle))
         if (record.get("paired_sha256") != digest or record["route"] != ROUTE
-                or record["estimate"]["inputs_sha256"] != ledger_estimate(bundle)["inputs_sha256"]
+                or record["estimate"]["inputs_sha256"] != estimate["inputs_sha256"]
                 or set(simple) != set(labels) or len(simple) != len(record["runs"])
-                or any(r.usage.reported_usd is None for r in simple.values())
-                or not math.isclose(sum(r.usage.reported_usd for r in simple.values()),
+                or any(r.usage.reported_usd is None and (r.usage.calls or rule == "ledger")
+                       for r in simple.values())
+                or not math.isclose(sum(r.usage.reported_usd or 0 for r in simple.values()),
                                     record["spend_usd"], abs_tol=1e-10)
                 or any(record[k] != judgments[k] for k in (
                     "bundle_sha256", "labels_sha256", "shadow_of"))):
-            raise ValueError("incomplete or different ledger comparison")
+            raise ValueError(f"incomplete or different {rule} comparison")
+        if rule == "criteria":
+            return _paired_report(bundle, labels, judgments, baseline, None, criteria=simple)
         return _paired_report(bundle, labels, judgments, baseline, None, simple)
     if paired_run:
-        raise ValueError("--paired-run requires a ledger result")
+        raise ValueError("--paired-run requires a ledger or criteria result")
     if outcomes is not None and record.get("shadow_rule") != "paired":
         raise ValueError("--outcomes requires a paired comparison")
     if "shadow_of" in record:
@@ -756,6 +904,7 @@ def main(argv: Sequence[str]) -> None:
             mode = sub.add_mutually_exclusive_group()
             mode.add_argument("--paired", action="store_true")
             mode.add_argument("--ledger", action="store_true")
+            mode.add_argument("--criteria", type=Path, metavar="LABELS")
         if command not in ("estimate", "review-status"):
             sub.add_argument("--out", required=True, type=Path)
         if command in ("offline", "run", "report", "review-status"):
@@ -783,8 +932,12 @@ def main(argv: Sequence[str]) -> None:
         ):
             raise ValueError("a frozen Mendeley bundle is required")
         if args.cmd == "estimate":
-            projection = (ledger_estimate(bundle) if args.ledger else
-                          paired_estimate(bundle) if args.paired else estimate(bundle))
+            if args.criteria:
+                indexed = reviewed(bundle, read(args.criteria), bundle_sha)
+                projection = criteria_estimate(bundle, indexed)
+            else:
+                projection = (ledger_estimate(bundle) if args.ledger else
+                              paired_estimate(bundle) if args.paired else estimate(bundle))
             print(json.dumps(projection, indent=2))
         elif args.cmd == "review-status":
             print(json.dumps(review_counts(bundle, read(args.labels), bundle_sha)))

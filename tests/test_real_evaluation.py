@@ -1547,7 +1547,7 @@ def test_ledger_stops_before_an_unfunded_call_or_unreported_charge():
     assert reader.calls == 1
 
 
-def test_ledger_requires_same_frozen_inputs_and_every_public_prefix(tmp_path, monkeypatch):
+def _frozen_comparison(tmp_path, commitments=()):
     ticket, base = _shadow_ticket()
     quote = ticket.events[1].text
     scope = dict(result="answer", quote=quote, actions=[
@@ -1557,6 +1557,7 @@ def test_ledger_requires_same_frozen_inputs_and_every_public_prefix(tmp_path, mo
     bundle = {"cases": [_shadow_case()]}
     labels = real.annotation_sheet(bundle, "abc")
     labels["tickets"][0]["annotator"] = DRAFT_ANNOTATOR
+    labels["tickets"][0]["commitments"] = list(commitments)
     label_path, source, paired, output = (tmp_path / f"{n}.json" for n in range(4))
     write(label_path, labels)
     hashes = dict(bundle_sha256="abc", labels_sha256=digest(label_path))
@@ -1567,6 +1568,12 @@ def test_ledger_requires_same_frozen_inputs_and_every_public_prefix(tmp_path, mo
     approval = hashes | dict(approved_by="test", rights_and_provider_basis="mock only",
         route=real.ROUTE, external_inference=True, max_usd=.1, shadow_rule="ledger",
         shadow_of=digest(source), estimate=real.ledger_estimate(bundle), paired_sha256="wrong")
+    return bundle, labels, label_path, source, paired, output, approval
+
+
+def test_ledger_requires_same_frozen_inputs_and_every_public_prefix(tmp_path, monkeypatch):
+    bundle, labels, label_path, source, paired, output, approval = _frozen_comparison(tmp_path)
+    quote = bundle["cases"][0]["messages"][1]["text"]
     monkeypatch.setenv("DUEBOOK_OPENROUTER_API_KEY", "fake")
     calls = []
 
@@ -1604,3 +1611,57 @@ def test_ledger_requires_same_frozen_inputs_and_every_public_prefix(tmp_path, mo
     record["runs"][0]["detail"]["answers"][0]["input_sha256"] = "wrong"
     with pytest.raises(ValueError, match="different ledger input"):
         real.report(bundle, indexed, record, source, paired_run=paired)
+
+
+def test_criteria_only_see_the_opening_prefix_and_judges_differ_only_by_test(tmp_path, monkeypatch):
+    label = dict(id="private-id", action="supply kiln location", owner_side="company",
+                 owner_actor_id=None, opening=[dict(message_id="2", quote="kiln location")],
+                 deadline=dict(kind="absent", at=None, evidence=[]),
+                 fulfillment=dict(state="fulfilled", evidence=[dict(message_id="4",
+                                                                    quote="Bremen")]))
+    bundle, sheet, path, source, paired, output, approval = _frozen_comparison(tmp_path, [label])
+    indexed = reviewed(bundle, sheet, "abc")
+    estimate = real.criteria_estimate(bundle, indexed)
+    approval.update(shadow_rule="criteria", estimate=estimate, paired_sha256=digest(paired))
+    calls = []
+
+    def respond(url, *, json, **kwargs):
+        from json import dumps, loads
+        data = loads(json["messages"][1]["content"])
+        calls.append(data)
+        answer = [dict(kind="answer", criterion="Provide the location."),
+                  dict(decision="open 0"), dict(decision="delivered 5")][len(calls)-1]
+        return httpx.Response(200, json={"choices": [{"message": {"content": dumps(answer)}}],
+                                        "usage": {"cost": .0001, "prompt_tokens": 10}})
+
+    monkeypatch.setenv("DUEBOOK_OPENROUTER_API_KEY", "fake")
+    monkeypatch.setattr(httpx, "post", respond)
+    real.live(bundle, path, "abc", approval, .1, output, source, paired)
+    criterion, plain, explicit = calls
+    assert [t[0] for t in criterion["turns"]] == [1, 2]
+    assert criterion["target"] == dict(opening=2, side="company", action=label["action"])
+    assert "Bremen" not in str(criterion) and "private-id" not in str(calls)
+    assert explicit == plain | {"test": dict(kind="answer", criterion="Provide the location.")}
+    assert "confirmed 5" not in plain["choices"] and "delivered 2" not in plain["choices"]
+    record = read(output)
+    result = real.report(bundle, indexed, record, source, paired_run=paired)
+    assert "| plain | 0/1 | 0/1 | 0/1" in result and "| explicit | 1/1 | 1/1 | 1/1" in result
+    row = record["runs"][0]["detail"]["answers"][0]
+    row["criterion"]["criterion"] = "Read the answer in advance."
+    with pytest.raises(ValueError, match="different criteria input"):
+        real.report(bundle, indexed, record, source, paired_run=paired)
+
+
+def test_last_turn_needs_no_inference_and_sibling_promises_remain_distinct():
+    case_, label, _, _ = overdue_case("repair", "test")
+    ticket = to_ticket(case_)
+    targets = real.known_targets(case_, label)
+    method = real.KnownPromises(real.decision_client("unused", real.DEFAULT_MODEL),
+                                real.Ledger(0), {"M1": list(targets.values())})
+    run = method.run(ticket)
+    assert not run.usage.calls
+    assert dict(real.known_answers(ticket, targets, run)) == {
+        k: {"plain": ("open", 0), "explicit": ("open", 0)} for k in ("repair", "test")
+    }
+    with pytest.raises(ValueError, match="incomplete criteria review"):
+        list(real.known_answers(ticket, targets, replace(run, failure="timeout")))
