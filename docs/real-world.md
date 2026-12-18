@@ -230,6 +230,45 @@ labelled proof message failed the overlap or rival check. It excludes
 progress, disputes, uncertain verdicts and shared openings. Matching the
 source message does not establish that the quoted passage is sufficient.
 
+## Full conversation comparison
+
+The `ledger` setting uses the existing full-context baseline. It reads the
+public conversation from scratch after each message. A single final
+summary cannot reveal a breach that a later reply would erase. Each
+request contains only turn numbers, sides and masked public text. No
+reader output, actor IDs, reference labels or future cutoff times enter
+the prompt. The model selects source and closing turns. Code checks the
+opening span and speaker, resolves literal deadline phrases with the
+same calendar and keeps invalid resolutions open. The report counts
+rejected fields. The model still judges the meaning of the reply.
+
+Use the existing real commands. First reproduce the controls offline
+with `report BUNDLE --labels LABELS --run PAIRED --shadow-of SCOPED
+--out REPORT`. Use `estimate BUNDLE --ledger` to freeze the ordered
+input hashes, schema and cost assumptions. Expected spending assumes
+three bytes per input token and 300 generated tokens per answer. Stress
+spending uses the full per-request reservation. Both use the checked-in
+price snapshot.
+
+Only after explicit approval, use `shadow_rule` set to `ledger` and
+`shadow_of` set to the SHA-256 of SCOPED. Include `paired_sha256` for
+PAIRED and the exact ledger estimate in the normal clearance record.
+Supply `--shadow-of SCOPED --paired-run PAIRED` to both `run` and
+`report`, using the new result as the report's `--run`. Both files
+must come from the same frozen evaluation. A reviewer can rescore the
+saved outputs with `--reviewed-labels`. Failed or mismatched runs cannot
+produce a comparison. No result enters the product.
+
+Compare sourced fulfillments over **all** expected fulfillments and
+correct states over **all** known states alongside the matched counts.
+Group potential alerts by company opening and due instant across all
+prefixes. Compare at the exact deadline using only the prefix visible
+then. Shared identities and alerts without a reviewed deadline remain
+unjudged. A reduction in alert count alone cannot establish improved
+precision. Inspect added and missing alerts individually. The guarded
+projection preserves the frozen reader's dated states, while the
+ledger must rediscover each promise and its deadline.
+
 ## On-arrival comparisons
 
 For a blind review in a different order, pass `--order order.json` to

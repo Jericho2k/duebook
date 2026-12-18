@@ -15,21 +15,80 @@ live (``full_context_live``), it answers after every message, as the event
 memory's card is current after every message, re-reading the transcript each
 time. The instructions come first and the moment last, so each question
 shares its prefix with the one before: the best case for its cost.
+
+The real-ticket ledger uses only public turns and resolves copied deadline
+phrases locally. Its final state is the last public answer read at observation.
 """
 
 from __future__ import annotations
 
+import hashlib
+import json
+import math
 import time
-from dataclasses import dataclass, field
+from contextlib import nullcontext
+from dataclasses import dataclass, field, replace
 
 from ...events import MessagePosted
+from ...extract.client import DEFAULT_MODEL
+from ...extract.cost import PRICES
 from ...extract.extractor import JsonModel
 from ...temporal import WorkCalendar
 from ..generate import SimTicket
 from ..meter import Ledger, Meter
 from ..methods import MethodRun
 from ..result import Checkpoint, Moment, Snapshot, checkpoints
-from .answer import ANSWER_SCHEMA, parse_answer, question, render_event
+from .answer import (
+    ANSWER_SCHEMA,
+    LEDGER,
+    LEDGER_SCHEMA,
+    parse_answer,
+    parse_ledger,
+    question,
+    render_event,
+)
+
+LEDGER_TOKENS = 4096
+
+
+def ledger_inputs(ticket):
+    """Public conversation only. No identifiers, card, annotations or future cutoffs."""
+    public = {}
+    turns = []
+    for event in ticket.events:
+        if not isinstance(event, MessagePosted) or not event.public or not event.text.strip():
+            continue
+        public[event.seq] = event
+        turns.append([event.seq, event.author.side.value, event.text])
+        messages = [{"role": "system", "content": LEDGER},
+                    {"role": "user", "content": json.dumps(turns, ensure_ascii=False)}]
+        data = json.dumps([messages, LEDGER_SCHEMA], sort_keys=True, ensure_ascii=False).encode()
+        yield (Checkpoint(event.seq, event.at, Moment.MESSAGE), public.copy(), messages,
+               hashlib.sha256(data).hexdigest(), len(data))
+
+
+def ledger_bound(size):
+    price = PRICES[DEFAULT_MODEL]
+    return ((size + 1024) * price.input_per_m + LEDGER_TOKENS * price.output_per_m) / 1e6
+
+
+def ledger_snapshots(ticket, run, cal):
+    """Rebuild from the actual answers. Reject missing or changed prefixes before scoring."""
+    if run.failure or run.method != "ledger" or run.ticket_id != ticket.ticket_id:
+        raise ValueError("incomplete ledger")
+    snaps, malformed = [], []
+    for (cp, public, _, digest, _), row in zip(
+        ledger_inputs(ticket), run.detail["answers"], strict=True
+    ):
+        if row["seq"] != cp.seq or row["input_sha256"] != digest:
+            raise ValueError("different ledger input")
+        read = parse_ledger(row["answer"], cp, public, cal)
+        snaps.append(read.snapshot)
+        malformed.extend(read.malformed)
+    if (not snaps or run.usage.calls != len(snaps) or malformed != run.detail["malformed"]
+            or run.snapshots != (replace(snaps[-1], checkpoint=checkpoints(ticket)[-1]),)):
+        raise ValueError("inconsistent ledger result")
+    return snaps
 
 
 def moments(ticket: SimTicket) -> tuple[Checkpoint, ...]:
@@ -51,26 +110,46 @@ class FullContext:
     #: Answer after every message, not only at checkpoints.
     live: bool = False
 
-    def run(self, ticket: SimTicket) -> MethodRun:
-        meter = Meter(self.model, self.ledger, answering=True)
+    def _inputs(self, ticket):
+        if self.name == "ledger":
+            yield from ledger_inputs(ticket)
+            return
         lines = [render_event(e, self.cal) for e in ticket.events]
-        stops = {cp.seq for cp in checkpoints(ticket)}
-        snaps, malformed, answers, failure = [], [], [], None
-        live, calls = [], []
         for cp in moments(ticket) if self.live else checkpoints(ticket):
             transcript = "\n".join(lines[: cp.seq])
             messages = question("TRANSCRIPT", transcript, cp, self.cal, now_last=self.live)
+            yield cp, None, messages, None, 0
+
+    def run(self, ticket: SimTicket) -> MethodRun:
+        meter = Meter(self.model, self.ledger, answering=True)
+        stops = {cp.seq for cp in checkpoints(ticket)}
+        snaps, malformed, answers, failure = [], [], [], None
+        live, calls = [], []
+        ledger = self.name == "ledger"
+        for cp, public, messages, digest, size in self._inputs(ticket):
             started = time.perf_counter()
             try:
-                completion = meter.complete_json(messages, ANSWER_SCHEMA, name="ticket_state")
+                with self.ledger.reserve(ledger_bound(size)) if ledger else nullcontext():
+                    completion = meter.complete_json(
+                        messages, LEDGER_SCHEMA if ledger else ANSWER_SCHEMA,
+                        name="obligations" if ledger else "ticket_state")
+                    cost = completion.usage.reported_usd
+                    if ledger and (cost is None or not math.isfinite(cost) or cost < 0):
+                        raise ValueError("unusable charge")
+                read = (parse_ledger(completion.data, cp, public, self.cal) if ledger
+                        else parse_answer(completion.data, cp, self.cal))
             except Exception as error:
+                if ledger:
+                    failure = type(error).__name__
+                    break
                 failure = failure or f"{type(error).__name__}: {error}"
                 snap = Snapshot(cp, error=f"{type(error).__name__}: {error}")
             else:
-                read = parse_answer(completion.data, cp, self.cal)
                 snap = read.snapshot
                 malformed += read.malformed
                 answers.append({"seq": cp.seq, "answer": completion.data})
+                if ledger:
+                    answers[-1]["input_sha256"] = digest
                 u = completion.usage
                 # (seq, prompt, cached, completion tokens, seconds) per call.
                 calls.append([cp.seq, u.prompt_tokens, u.cached_tokens, u.completion_tokens,
@@ -80,6 +159,11 @@ class FullContext:
             if self.live:
                 live.append(snap)
         detail = {"malformed": malformed, "answers": answers}
+        if ledger:
+            end = checkpoints(ticket)[-1]
+            failure = failure or (None if answers else "empty conversation")
+            snaps = [Snapshot(end, error=failure) if failure else replace(snap, checkpoint=end)]
+            detail["providers"] = meter.tally.providers
         if self.live:
             # Every answer, so what it knew between checkpoints can be judged.
             detail |= {"live": live, "calls": calls}

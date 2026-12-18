@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import math
 import os
@@ -19,6 +20,13 @@ from ..extract.cost import PRICES, Usage
 from ..lifecycle import NoticeKind, notices
 from ..store.codec import decode_card
 from ..temporal import WorkCalendar
+from .baselines.full_context import (
+    LEDGER_TOKENS,
+    FullContext,
+    ledger_bound,
+    ledger_inputs,
+    ledger_snapshots,
+)
 from .decisions import DecisionReview, decision_client, opening_positions, split_evidence, variants
 from .evidence import AnswerReview, EvidenceReview
 from .experiment import make_methods, run_all, run_of, saved
@@ -27,6 +35,7 @@ from .methods import Recorded
 from .real_labels import (
     OUTCOMES,
     compare,
+    deadline_audit,
     index_labels,
     label_differences,
     review_counts,
@@ -35,12 +44,13 @@ from .real_labels import (
 )
 from .real_mendeley import prepare as prepare_mendeley
 from .real_sources import instant, read, read_frozen, source_messages, to_ticket, write
-from .result import Promise, checkpoints, snapshot_of
+from .result import Checkpoint, Moment, Promise, checkpoints, from_card, snapshot_of
 from .score import Counts
 
 ROUTE = "OpenRouter / DeepInfra FP8 / " + DEFAULT_MODEL
 PAIRED_ROUTE = ROUTE + " + Google Vertex global / " + DECISION_MODEL
-SHADOW = {"paired": DecisionReview, "0011": EvidenceReview, "0012": AnswerReview,
+SHADOW = {"paired": DecisionReview, "ledger": FullContext,
+          "0011": EvidenceReview, "0012": AnswerReview,
           "0013": AnswerReview, "context": AnswerReview, "openings": AnswerReview,
           "scoped": AnswerReview}
 CALENDAR = WorkCalendar(ZoneInfo("Asia/Amman"), frozenset({6, 0, 1, 2, 3}))
@@ -88,6 +98,17 @@ def paired_estimate(bundle):
             "prices": {k: asdict(p) for k, p in prices.items()},
             "expected_usd": n * sum(1500*p.input_per_m + 100*p.output_per_m
                                     for p in prices.values()) / 1e6}
+
+
+def ledger_estimate(bundle):
+    rows = [(digest, size) for c in bundle["cases"]
+            for _, _, _, digest, size in ledger_inputs(to_ticket(c))]
+    price = PRICES[DEFAULT_MODEL]
+    return {"route": ROUTE, "calls": len(rows), "max_tokens": LEDGER_TOKENS,
+            "inputs_sha256": hashlib.sha256("".join(h for h, _ in rows).encode()).hexdigest(),
+            "expected_usd": sum((size / 3 * price.input_per_m + 300 * price.output_per_m)
+                                / 1e6 for _, size in rows),
+            "stress_usd": sum(ledger_bound(size) for _, size in rows)}
 
 
 def annotation_sheet(bundle, bundle_sha):
@@ -175,15 +196,20 @@ def private_method(ledger):
     return method
 
 
-def live(bundle, labels_path, bundle_sha, approval, max_usd, out, baseline=None):
+def live(bundle, labels_path, bundle_sha, approval, max_usd, out, baseline=None, paired_run=None):
     projection = estimate(bundle)
     labels, labels_sha = read_frozen(labels_path)
     paired = approval.get("shadow_rule") == "paired"
+    simple = approval.get("shadow_rule") == "ledger"
+    if paired_run and not simple:
+        raise ValueError("--paired-run requires a ledger approval")
     route = PAIRED_ROUTE if paired else ROUTE
     if paired:
         projection = paired_estimate(bundle)
+    if simple:
+        projection = ledger_estimate(bundle)
     preflight(bundle_sha, labels_sha, approval, projection, max_usd, route)
-    reviewed(bundle, labels, bundle_sha)
+    indexed = reviewed(bundle, labels, bundle_sha)
     metadata = {}
     if baseline:
         record, sha = read_frozen(baseline)
@@ -199,6 +225,15 @@ def live(bundle, labels_path, bundle_sha, approval, max_usd, out, baseline=None)
         metadata = {"shadow_of": sha, "shadow_rule": rule}
     elif approval.get("shadow_of") or "shadow_rule" in approval:
         raise ValueError("approval covers shadow reviews only")
+    if simple:
+        if (not paired_run or record.get("shadow_rule") != "scoped"
+                or any(r.detail.get("rule") != "scoped" for r in frozen.values())):
+            raise ValueError("ledger needs frozen scoped and paired runs")
+        judgments, digest = read_frozen(paired_run)
+        if approval.get("paired_sha256") != digest:
+            raise ValueError("unapproved paired comparison")
+        _paired_report(bundle, indexed, judgments, baseline, None)
+        metadata["paired_sha256"] = digest
     if not os.environ.get("DUEBOOK_OPENROUTER_API_KEY"):
         raise ValueError("live evaluation requires DUEBOOK_OPENROUTER_API_KEY")
     journal = out.with_suffix(".journal.jsonl")
@@ -208,7 +243,11 @@ def live(bundle, labels_path, bundle_sha, approval, max_usd, out, baseline=None)
     # An interrupted run keeps its partial journal. Reusing its name would reset the spend ledger.
     journal.touch(exist_ok=False, mode=0o600)
     ledger = Ledger(max_usd, PRICES[DEFAULT_MODEL])
-    if paired:
+    if simple:
+        client = decision_client(os.environ["DUEBOOK_OPENROUTER_API_KEY"], DEFAULT_MODEL)
+        methods = [FullContext(replace(client, max_tokens=LEDGER_TOKENS),
+                               ledger, CALENDAR, name="ledger")]
+    elif paired:
         key = os.environ["DUEBOOK_OPENROUTER_API_KEY"]
         methods = [DecisionReview(decision_client(key, model), ledger, frozen)
                    for model in (DEFAULT_MODEL, DECISION_MODEL)]
@@ -416,9 +455,10 @@ def _shadow_report(bundle, labels, record, baseline):
     ])
 
 
-def _paired_report(bundle, labels, record, baseline, outcomes):
+def _paired_report(bundle, labels, record, baseline, outcomes, simple=None):
     original, sha = read_frozen(baseline)
-    if (record["shadow_of"] != sha or record["route"] != PAIRED_ROUTE
+    if (record.get("shadow_rule") != "paired" or record["shadow_of"] != sha
+            or record["route"] != PAIRED_ROUTE
             or original["route"] != ROUTE or any(original[k] != record[k]
             for k in ("bundle_sha256", "labels_sha256"))):
         raise ValueError("wrong paired source")
@@ -426,6 +466,8 @@ def _paired_report(bundle, labels, record, baseline, outcomes):
     arms = {(r["ticket"], r["method"]): run_of(r) for r in record["runs"]}
     expected = {(key, method) for key in labels for method in ("deepseek", "gemini")}
     if (set(control) != set(labels) or len(control) != len(original["runs"])
+            or simple is not None and any(r.detail.get("rule") != "scoped"
+                                          for r in control.values())
             or set(arms) != expected or len(arms) != len(record["runs"])
             or any(r.failure for r in (*arms.values(), *control.values()))):
         raise ValueError("incomplete paired comparison")
@@ -451,6 +493,7 @@ def _paired_report(bundle, labels, record, baseline, outcomes):
             "It is diagnostic and cannot establish verified coverage.", "",
         ]
     counts, openings, split = defaultdict(Counter), defaultdict(Counter), defaultdict(Counter)
+    audit, changes = defaultdict(Counter), []
     conflicts = []
     for case in bundle["cases"]:
         key, ticket = case["id"], to_ticket(case)
@@ -467,12 +510,34 @@ def _paired_report(bundle, labels, record, baseline, outcomes):
                             ("both", opening_positions([a, b]))):
             openings[name].update(hits=len(truth & found), extra=len(found - truth),
                                   missed=len(truth - found))
-        for name, snap in variants(
-            ticket, control[key], a, b, ticket.end, context=context.get(key)
-        ):
-            _, fields, errors = compare(case, labels[key], snap)
+        views = dict(variants(ticket, control[key], a, b, ticket.end, context=context.get(key)))
+        timelines = {}
+        if control[key].detail.get("rule") == "scoped":
+            frames = [from_card(decode_card(f["card"]), Checkpoint(
+                f["seq"], instant(f["at"]), Moment.MESSAGE))
+                for f in control[key].detail["event_trace"]]
+            timelines = {"baseline": frames, "gemini_repeats": frames}
+            if simple is not None:
+                timelines["ledger"] = ledger_snapshots(ticket, simple[key], CALENDAR)
+                views["ledger"] = simple[key].snapshots[-1]
+                audit["ledger"]["rejections"] += len(simple[key].detail["malformed"])
+        notices, proofs = {}, {}
+        for name, snap in views.items():
+            score, fields, errors = compare(case, labels[key], snap)
             counts[name].update(fields)
             counts[name].update(k for k, _ in errors if k == "unsupported_fulfillment")
+            if name in timelines:
+                timing, notices[name] = deadline_audit(case, labels[key], timelines[name])
+                audit[name].update(timing)
+                audit[name].update(asdict(score))
+                proofs[name] = fields["fulfilled_with_evidence"]
+        if simple is not None:
+            removed = notices["gemini_repeats"] - notices["ledger"]
+            added = notices["ledger"] - notices["gemini_repeats"]
+            delta = proofs["ledger"] - proofs["gemini_repeats"]
+            if delta or removed or added:
+                changes.append(f"| {key} | {delta:+} | {_alert_sources(removed)} | "
+                               f"{_alert_sources(added)} |")
         for arm in (a, b):
             for item in split_evidence(ticket, control[key], arm, ticket.end):
                 split[arm.method][item["effect"]] += 1
@@ -487,6 +552,36 @@ def _paired_report(bundle, labels, record, baseline, outcomes):
                       "Check the original action and reply before accepting delivery.", "",
                       "| Ticket | Promise | Reply |", "|---|---|---|",
                       *(f"| {key} | {cid} | {reply} |" for key, cid, reply in conflicts), ""])
+    if audit:
+        notes.extend([
+            "### Whole-ticket comparison", "",
+            "Opening counts use message, side and multiplicity. State and proof denominators "
+            "include missing and shared promises. The guarded arm preserves the original "
+            "dated states by design. Potential alerts count an opening and due instant across "
+            "all prefixes, including alerts withdrawn later. Duplicate notices at one opening "
+            "retain their maximum simultaneous multiplicity.", "",
+            "| Arm | Openings hit / extra / missed | States / matched | States / known | "
+            "Alerts | Claim checks | "
+            "Caught / reviewed breaches | False / reviewed met | Unjudged alerts |",
+            "|---|---:|---:|---:|---:|---:|---:|---:|---:|",
+            *(f"| {name} | {m['tp']} / {m['fp']} / {m['fn']} | "
+              f"{counts[name]['status_right']} / {counts[name]['status_judged']} | "
+              f"{counts[name]['status_right']} / {counts[name]['expected_states']} | "
+              f"{m['alerts']} | {m['checks']} | {m['caught']} / {m['breached']} | "
+              f"{m['false']} / {m['met']} | {m['unjudged']} |" for name, m in audit.items()),
+            "", "An empty denominator gives no rate. A missing alert can be a missed breach. "
+            "Adjudicate changes before interpreting them.", "",
+        ])
+    if simple is not None:
+        usage = sum((run.usage for run in simple.values()), Usage())
+        notes.extend([
+            f"Full conversation ledger · {usage.calls} requests, "
+            f"${usage.reported_usd:.6f} reported. "
+            f"The ledger rejected {audit['ledger']['rejections']} fields across prefixes. "
+            "Changes are relative to the guarded arm. Alerts show opening and due instant.", "",
+            "| Ticket | Correct proof change | Alerts removed | Alerts added |",
+            "|---|---:|---:|---:|", *changes, "",
+        ])
     return "\n".join([
         "## Paired projections on frozen reads", "",
         "Provisional unless independently reviewed. Final notice counts cannot establish "
@@ -508,7 +603,28 @@ def _paired_report(bundle, labels, record, baseline, outcomes):
     ])
 
 
-def report(bundle, labels, record, baseline=None, outcomes=None):
+def _alert_sources(alerts):
+    return ", ".join(f"#{seq} at {due.isoformat()}" for seq, due in alerts.elements()) or "—"
+
+
+def report(bundle, labels, record, baseline=None, outcomes=None, paired_run=None):
+    if record.get("shadow_rule") == "ledger":
+        if not paired_run or not baseline or outcomes:
+            raise ValueError("ledger report needs --shadow-of and --paired-run only")
+        judgments, digest = read_frozen(paired_run)
+        simple = {r["ticket"]: run_of(r) for r in record["runs"]}
+        if (record.get("paired_sha256") != digest or record["route"] != ROUTE
+                or record["estimate"]["inputs_sha256"] != ledger_estimate(bundle)["inputs_sha256"]
+                or set(simple) != set(labels) or len(simple) != len(record["runs"])
+                or any(r.usage.reported_usd is None for r in simple.values())
+                or not math.isclose(sum(r.usage.reported_usd for r in simple.values()),
+                                    record["spend_usd"], abs_tol=1e-10)
+                or any(record[k] != judgments[k] for k in (
+                    "bundle_sha256", "labels_sha256", "shadow_of"))):
+            raise ValueError("incomplete or different ledger comparison")
+        return _paired_report(bundle, labels, judgments, baseline, None, simple)
+    if paired_run:
+        raise ValueError("--paired-run requires a ledger result")
     if outcomes is not None and record.get("shadow_rule") != "paired":
         raise ValueError("--outcomes requires a paired comparison")
     if "shadow_of" in record:
@@ -637,7 +753,9 @@ def main(argv: Sequence[str]) -> None:
         sub = cmds.add_parser(command)
         sub.add_argument("bundle", type=Path)
         if command == "estimate":
-            sub.add_argument("--paired", action="store_true")
+            mode = sub.add_mutually_exclusive_group()
+            mode.add_argument("--paired", action="store_true")
+            mode.add_argument("--ledger", action="store_true")
         if command not in ("estimate", "review-status"):
             sub.add_argument("--out", required=True, type=Path)
         if command in ("offline", "run", "report", "review-status"):
@@ -648,6 +766,7 @@ def main(argv: Sequence[str]) -> None:
             sub.add_argument("--outcomes", type=Path, help="frozen opening and update judgments")
         if command in ("run", "report"):
             sub.add_argument("--shadow-of", type=Path)
+            sub.add_argument("--paired-run", type=Path)
         if command == "run":
             sub.add_argument("--approval", required=True, type=Path)
             sub.add_argument("--max-usd", required=True, type=float)
@@ -664,7 +783,8 @@ def main(argv: Sequence[str]) -> None:
         ):
             raise ValueError("a frozen Mendeley bundle is required")
         if args.cmd == "estimate":
-            projection = paired_estimate(bundle) if args.paired else estimate(bundle)
+            projection = (ledger_estimate(bundle) if args.ledger else
+                          paired_estimate(bundle) if args.paired else estimate(bundle))
             print(json.dumps(projection, indent=2))
         elif args.cmd == "review-status":
             print(json.dumps(review_counts(bundle, read(args.labels), bundle_sha)))
@@ -674,14 +794,15 @@ def main(argv: Sequence[str]) -> None:
             offline(bundle, read(args.labels), bundle_sha, args.out)
         elif args.cmd == "run":
             live(bundle, args.labels, bundle_sha, read(args.approval), args.max_usd, args.out,
-                 args.shadow_of)
+                 args.shadow_of, args.paired_run)
         else:
             record = read(args.run)
             label_data, labels_sha = read_frozen(args.labels)
             if record["bundle_sha256"] != bundle_sha or record["labels_sha256"] != labels_sha:
                 raise ValueError("results were produced against a different bundle or labels")
             original = reviewed(bundle, label_data, bundle_sha)
-            formatted = report(bundle, original, record, args.shadow_of, args.outcomes)
+            formatted = report(bundle, original, record, args.shadow_of, args.outcomes,
+                               args.paired_run)
             if args.reviewed_labels:
                 sheet, sha = read_frozen(args.reviewed_labels)
                 labels = reviewed(bundle, sheet, bundle_sha)
@@ -689,7 +810,8 @@ def main(argv: Sequence[str]) -> None:
                     raise ValueError("the second label sheet requires completed human review")
                 formatted += (f"\n## Offline rescore against reviewed labels `{sha}`\n\n"
                               + _label_report(original, labels)
-                              + report(bundle, labels, record, args.shadow_of, args.outcomes))
+                              + report(bundle, labels, record, args.shadow_of, args.outcomes,
+                                       args.paired_run))
             with args.out.open("x", encoding="utf-8") as stream:
                 stream.write(formatted)
     except (ValueError, KeyError, OSError) as error:

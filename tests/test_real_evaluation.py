@@ -104,6 +104,7 @@ def test_missing_and_shared_openings_cannot_improve_evidence_coverage():
         item["fulfillment"] = {"state": "fulfilled", "evidence": item["opening"]}
     for found in ((), (promise,)):
         _, counts, _ = compare(conversation, label, Snapshot(cp, found))
+        assert counts["expected_states"] == 2 and counts["status_judged"] == 0
         assert counts["expected_fulfillments"] == counts["shared_fulfillments"] == 2
         assert counts["absent_opening"] == (0 if found else 2)
         assert counts["partial_opening"] == int(bool(found))
@@ -1479,3 +1480,127 @@ def test_changed_questions_cannot_hide_a_dated_breach_even_if_gemini_reports_del
     assert all(view == original_view for _, view in decisions.scoped_variants(
         ticket, context, arm, ticket.end, context
     ))
+
+
+def test_ledger_binds_only_visible_public_sources_and_resolves_deadlines_locally():
+    from duebook.bench.baselines.answer import parse_ledger
+
+    ticket = to_ticket(_shadow_case())
+    first, source, move, note, reply = ticket.events
+    opening = "I will send the chart in two hours."
+    ticket = replace(ticket, events=(first, replace(source, text=opening), move,
+                                     replace(note, public=False), reply))
+    rows = list(real.ledger_inputs(ticket))
+    assert [row[0].seq for row in rows] == [1, 2, 5]
+    cp, public, messages, *_ = rows[1]
+    assert set(public) == {1, 2}
+    assert reply.text not in str(messages)
+    assert note.text not in str(rows[-1][2])
+    item = dict(source_seq=2, opening=opening, due_quote="in two hours",
+                status="fulfilled", closed_seq=5)
+    read = parse_ledger({"commitments": [item]}, cp, public, real.CALENDAR)
+    (promise,) = read.snapshot.promises
+    assert promise.status == "open" and read.malformed == ("resolution",)
+    assert promise.due_at == instant("2017-11-02T02:00:00Z")
+    assert promise.side is Side.COMPANY and promise.source_quote == opening
+    bad = [item | dict(source_seq=True), item | dict(opening="invented"),
+           item | dict(due_quote="tomorrow", closed_seq=4)]
+    read = parse_ledger({"commitments": bad}, *rows[-1][:2], real.CALENDAR)
+    assert read.malformed == ("opening", "opening", "deadline", "resolution")
+    assert read.snapshot.promises[0].due_at is None
+
+
+def test_deadline_audit_retains_withdrawn_alerts_and_never_grades_drafts():
+    case, label, cp, promise = overdue_case("repair")
+    early = replace(cp, at=instant("2017-11-02T00:00:00Z"))
+    after = replace(cp, at=instant("2017-11-03T03:00:00Z"))
+    frames = [Snapshot(early, (promise,)), Snapshot(after, ())]
+    label["commitments"][0]["deadline"]["review"] = {"result": "breached"}
+    counts, alerts = real.deadline_audit(case, label, frames)
+    assert counts["unjudged"] == counts["alerts"] == 1 and not counts["breached"]
+    label.update(review="complete", annotator="Reviewer")
+    counts, _ = real.deadline_audit(case, label, frames)
+    assert counts["caught"] == counts["breached"] == 1 and not counts["unjudged"]
+    counts, _ = real.deadline_audit(case, label, [Snapshot(early, ()), frames[-1]])
+    assert counts["breached"] == 1 and not counts["caught"]
+    label["commitments"][0]["deadline"]["review"]["result"] = "met"
+    assert real.deadline_audit(case, label, frames)[0]["false"] == 1
+    assert alerts == {(2, promise.due_at): 1}
+
+
+def test_ledger_stops_before_an_unfunded_call_or_unreported_charge():
+    ticket = to_ticket(_shadow_case())
+
+    class Reader:
+        calls = 0
+
+        def complete_json(self, *args, **kwargs):
+            self.calls += 1
+            return Completion({"commitments": []}, real.Usage(calls=1))
+
+    reader = Reader()
+    for cap, failure in ((.00001, "OverBudget"), (.1, "ValueError")):
+        run = real.FullContext(reader, real.Ledger(cap), name="ledger").run(ticket)
+        assert run.failure == failure
+        with pytest.raises(ValueError, match="incomplete"):
+            real.ledger_snapshots(ticket, run, real.CALENDAR)
+    assert reader.calls == 1
+
+
+def test_ledger_requires_same_frozen_inputs_and_every_public_prefix(tmp_path, monkeypatch):
+    ticket, base = _shadow_ticket()
+    quote = ticket.events[1].text
+    scope = dict(result="answer", quote=quote, actions=[
+        dict(result="answer", quote=quote, timing="", offset=0)])
+    base = replace(base, method="answer_review", detail=base.detail | dict(
+        rule="scoped", kinds={"mendeley:2#0": scope}, reviews=[]))
+    bundle = {"cases": [_shadow_case()]}
+    labels = real.annotation_sheet(bundle, "abc")
+    labels["tickets"][0]["annotator"] = DRAFT_ANNOTATOR
+    label_path, source, paired, output = (tmp_path / f"{n}.json" for n in range(4))
+    write(label_path, labels)
+    hashes = dict(bundle_sha256="abc", labels_sha256=digest(label_path))
+    write(source, hashes | dict(shadow_rule="scoped", route=real.ROUTE, runs=[real.saved(base)]))
+    write(paired, hashes | dict(shadow_of=digest(source), shadow_rule="paired",
+          route=real.PAIRED_ROUTE, runs=[real.saved(_decision_arm(ticket, base, model))
+          for model in (decisions.DEFAULT_MODEL, decisions.DECISION_MODEL)]))
+    approval = hashes | dict(approved_by="test", rights_and_provider_basis="mock only",
+        route=real.ROUTE, external_inference=True, max_usd=.1, shadow_rule="ledger",
+        shadow_of=digest(source), estimate=real.ledger_estimate(bundle), paired_sha256="wrong")
+    monkeypatch.setenv("DUEBOOK_OPENROUTER_API_KEY", "fake")
+    calls = []
+
+    def respond(url, *, json, **kwargs):
+        from json import dumps, loads
+
+        provider = json["provider"]
+        assert provider["zdr"] and provider["data_collection"] == "deny"
+        assert not provider["allow_fallbacks"] and provider["only"] == ["deepinfra/fp8"]
+        seq = loads(json["messages"][1]["content"])[-1][0]
+        calls.append(seq)
+        item = dict(source_seq=2, opening=quote, due_quote="", status="open", closed_seq=None)
+        if seq == 5:
+            item.update(status="fulfilled", closed_seq=5)
+        text = dumps({"commitments": [item] if seq >= 2 else []})
+        return httpx.Response(200, json={"choices": [{"message": {"content": text}}],
+                                        "usage": {"cost": .0001, "prompt_tokens": 10}})
+
+    monkeypatch.setattr(httpx, "post", respond)
+    with pytest.raises(ValueError, match="unapproved paired"):
+        real.live(bundle, label_path, "abc", approval, .1, output, source, paired)
+    assert not calls
+    approval["paired_sha256"] = digest(paired)
+    real.live(bundle, label_path, "abc", approval, .1, output, source, paired)
+    assert calls == [1, 2, 4, 5]
+    record = read(output)
+    indexed = reviewed(bundle, labels, "abc")
+    report = real.report(bundle, indexed, record, source, paired_run=paired)
+    assert "| ledger |" in report and "4 requests" in report
+    with pytest.raises(ValueError, match="different ledger"):
+        real.report(bundle, indexed, record | {"spend_usd": 0}, source, paired_run=paired)
+    with pytest.raises(ValueError, match="incomplete ledger"):
+        broken = record | {"runs": [record["runs"][0] | {"failure": "timeout"}]}
+        real.report(bundle, indexed, broken, source, paired_run=paired)
+    record["runs"][0]["detail"]["answers"][0]["input_sha256"] = "wrong"
+    with pytest.raises(ValueError, match="different ledger input"):
+        real.report(bundle, indexed, record, source, paired_run=paired)

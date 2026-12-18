@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections import Counter
+from dataclasses import replace
 
 from ..card import Party
 from ..events import Side
@@ -203,6 +204,46 @@ def _word_blocks(trace):
     return blocked
 
 
+def deadline_audit(case, label, snapshots):
+    """Compare potential notices with independently reviewed, unambiguous deadline outcomes."""
+    ticket = to_ticket(case)
+    ids = {m["id"]: seq for seq, m in source_messages(case, ticket).items()}
+    excluded = {ids[a["evidence"][0]["message_id"]] for a in label["ambiguous"]
+                if a["kind"] in ("identity", "ownership")}
+    company = [(ids[c["opening"][0]["message_id"]], c["deadline"])
+               for c in label["commitments"] if c["owner_side"] == "company"]
+    multiplicity = Counter(seq for seq, _ in company)
+    reviewed = {}
+    for seq, due in company:
+        if (label.get("review") == "complete" and due.get("review")
+                and seq not in excluded and multiplicity[seq] == 1):
+            reviewed[seq, instant(due["at"])] = due["review"]["result"]
+    counts = Counter(reviewed.values())
+    alerts, claims = Counter(), Counter()
+    # A clock tick can happen between turns. At a tie use the complete visible prefix.
+    times = {s.checkpoint.at for s in snapshots} | {at for _, at in reviewed}
+    times.update(p.due_at for s in snapshots for p in s.promises
+                 if p.due_at and s.checkpoint.at <= p.due_at <= ticket.end)
+    for at in sorted(times):
+        snap = next((s for s in reversed(snapshots) if s.checkpoint.at <= at), None)
+        if not snap:
+            continue
+        cp = replace(snap.checkpoint, at=at)
+        active = Counter((p.seq, p.due_at) for p in snap.promises if alerted_at(p, cp))
+        alerts |= active
+        claims |= Counter((p.seq, p.claim_check_at) for p in snap.promises
+                          if p.claim_check_at and p.claim_check_at <= at)
+        for (seq, due), result in reviewed.items():
+            if due != at:
+                continue
+            matches = [p for p in snap.promises if p.seq == seq and p.side is Side.COMPANY]
+            if len(matches) == 1 and alerted_at(matches[0], cp) and matches[0].due_at == due:
+                counts["caught" if result == "breached" else "false"] += 1
+    counts.update(alerts=alerts.total(), checks=claims.total(),
+                  unjudged=alerts.total() - counts["caught"] - counts["false"])
+    return counts, alerts
+
+
 def compare(case, label, snapshot, trace=()):
     """Use synthetic anchor matching, then grade only evidence-backed fields."""
     ticket = to_ticket(case)
@@ -246,6 +287,8 @@ def compare(case, label, snapshot, trace=()):
     overdue = set()
     for g in gold:
         c = labels[id(g)]
+        if c["fulfillment"]["state"] != "unknown":
+            counts["expected_states"] += 1
         if c["fulfillment"]["state"] == "fulfilled":
             counts["expected_fulfillments"] += 1
             anchor = g.seq, g.owner.side
