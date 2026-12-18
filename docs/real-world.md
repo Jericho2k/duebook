@@ -1,5 +1,64 @@
 # Real-data evaluation
 
+## Independent review at the deadline
+
+Use the frozen masked bundle and a separate empty review file. Keep model
+outputs, scores and draft labels hidden from the reviewer. To start the
+local editor, run `python scripts/label.py "$p/bundle.json" "$p/independent-review.json"`.
+The editor starts blank if that file does not exist. On a blank thread,
+reveal one message at a time. Record the expected outcome before revealing
+any response, then read the whole thread before marking it reviewed.
+The full-thread button is for checking the complete record. This is a
+review workflow, with no technical restriction on reading ahead.
+
+For each promise, read the opening first. Record the minimum evidence that
+would satisfy it in your own words. Use the same criterion even when you
+know how the thread ended.
+
+| What was promised | Evidence needed |
+| --- | --- |
+| Update | New, concrete status about the issue. The underlying work can remain open. |
+| Answer | The actual fact or response requested, for the right object. |
+| Finding | A conclusion from the investigation, even a negative one. |
+| Artifact | The promised item itself in the specified channel. |
+| External | Confirmation from the recipient or system of record. A work report alone is a claim. |
+| Unsure | Explain the ambiguity and leave fulfillment unknown. |
+
+A greeting, request for details or another promise alone does not deliver
+an update. Cite a later message for a claim or fulfillment. When a customer
+contradicts a report, distinguish an unchanged state from failure after an
+initial success. Check each item in a collective report separately.
+Legacy labels without a criterion remain readable. The editor requires a
+criterion and outcome before marking a new review complete.
+
+For each exact company deadline, record the final outcome separately
+from what happened by the cutoff. Quote evidence of delivery by the
+deadline for **met** or evidence at or after the cutoff that work was
+still owed for **breached**. Leave **unknown** for silence, ambiguous
+deadlines and reports that arrived late without establishing when work
+was done. Review the obligation itself, including whether a closure
+sentence announced future work or described the current state.
+
+After review, compare the frozen and human labels without another model call.
+
+```sh
+python -m duebook.bench.experiment real report "$p/bundle.json" \
+  --labels "$p/labels.json" --run "$p/run.json" \
+  --reviewed-labels "$p/independent-review.json" --out "$p/rescored.md"
+```
+
+The offline report lists differences between the two sheets by opening
+message and owing side, including missing actions, dates, status and
+proof message. Check the actual actions and wording manually. Shared
+openings and uncertain identity or ownership need separate adjudication.
+
+Only single-action openings with explicit, reviewed timing evidence count
+in this measure. The scorer reconstructs the notices from the last recorded
+card available at the cutoff. Missing promises count against detection.
+Missing traces are reported separately. An empty denominator establishes
+no rate. This measures the notice state at that instant, without testing
+delivery or catching earlier alerts that were subsequently withdrawn.
+
 ## Data search
 
 - TWCS support threads were too short for the long-ticket study. [Intake code in PR #28](https://github.com/Jericho2k/duebook/pull/28)
@@ -134,3 +193,184 @@ python -m duebook.bench.experiment real offline "$p/bundle.json" \
 python -m duebook.bench.experiment real report "$p/bundle.json" \
   --labels "$p/annotations-draft.json" --run "$p/run-01.json" --out "$tmp/report.md"
 ```
+
+## Shadow reviews under decision 0011
+
+Use the existing runner with a completed, current-rule result that contains
+the event trace. Keep the bundle, original annotations and frozen run
+unchanged. A live comparison requires a separate approval for its scope
+and budget. Include the SHA-256 of the baseline file as `shadow_of` in
+that approval, in addition to the usual bundle and annotation hashes.
+Keep the input files, journal, approval and results private.
+
+```sh
+python -m duebook.bench.experiment real run "$p/bundle.json" \
+  --labels "$p/labels.json" --shadow-of "$p/frozen.json" \
+  --approval "$p/shadow-approval.json" --max-usd "$cap" --out "$p/shadow.json"
+python -m duebook.bench.experiment real report "$p/bundle.json" \
+  --labels "$p/labels.json" --shadow-of "$p/frozen.json" \
+  --run "$p/shadow.json" --out "$p/shadow.md"
+```
+
+Only the first command calls a model. The same optional
+`--reviewed-labels` sheet can rescore the comparison offline. Each
+checkpoint starts from the original card. Independently review unresolved
+company promises with later public evidence. Keep the same rivals for
+each decision. Reuse an unchanged evidence window. A link is computed
+on demand from the opening action and earlier public customer turns only.
+A missing or invalid link reuses the ordinary review. The cited request
+is outside the messages eligible as proof. Validation establishes a
+literal source. The model still has to identify the right request.
+
+The original card trace measures deadlines. Checkpoint changes do not
+rewrite earlier alerts. Inspect the proposal and verdict in each review
+alongside its refusal reason. The word audit on the original trace counts
+a single matched obligation once if a positive full resolution on a
+labelled proof message failed the overlap or rival check. It excludes
+progress, disputes, uncertain verdicts and shared openings. Matching the
+source message does not establish that the quoted passage is sufficient.
+
+## Full conversation comparison
+
+The `ledger` setting uses the existing full-context baseline. It reads the
+public conversation from scratch after each message. A single final
+summary cannot reveal a breach that a later reply would erase. Each
+request contains only turn numbers, sides and masked public text. No
+reader output, actor IDs, reference labels or future cutoff times enter
+the prompt. The model selects source and closing turns. Code checks the
+opening span and speaker, resolves literal deadline phrases with the
+same calendar and keeps invalid resolutions open. The report counts
+rejected fields. The model still judges the meaning of the reply.
+
+Use the existing real commands. First reproduce the controls offline
+with `report BUNDLE --labels LABELS --run PAIRED --shadow-of SCOPED
+--out REPORT`. Use `estimate BUNDLE --ledger` to freeze the ordered
+input hashes, schema and cost assumptions. Expected spending assumes
+three bytes per input token and 300 generated tokens per answer. Stress
+spending uses the full per-request reservation. Both use the checked-in
+price snapshot.
+
+Only after explicit approval, use `shadow_rule` set to `ledger` and
+`shadow_of` set to the SHA-256 of SCOPED. Include `paired_sha256` for
+PAIRED and the exact ledger estimate in the normal clearance record.
+Supply `--shadow-of SCOPED --paired-run PAIRED` to both `run` and
+`report`, using the new result as the report's `--run`. Both files
+must come from the same frozen evaluation. A reviewer can rescore the
+saved outputs with `--reviewed-labels`. Failed or mismatched runs cannot
+produce a comparison. No result enters the product.
+
+Compare sourced fulfillments over **all** expected fulfillments and
+correct states over **all** known states alongside the matched counts.
+Group potential alerts by company opening and due instant across all
+prefixes. Compare at the exact deadline using only the prefix visible
+then. Shared identities and alerts without a reviewed deadline remain
+unjudged. A reduction in alert count alone cannot establish improved
+precision. Inspect added and missing alerts individually. The guarded
+projection preserves the frozen reader's dated states, while the
+ledger must rediscover each promise and its deadline.
+
+## Fulfillment with supplied promises
+
+Use the frozen scoped reader and its paired judgments as in the ledger
+comparison. Supply each eligible action's first turn, owing side and draft
+action description. Check descriptions for hindsight before collecting
+new labels. The runner withholds outcome labels, deadlines, annotated
+proof, restatements, private identifiers and control predictions.
+
+Run `real estimate BUNDLE --criteria LABELS`. For a separately approved run
+set `shadow_rule` to `criteria`, include this estimate and bind the same
+bundle, label sheet, scoped and paired file hashes as for the ledger.
+Use `real run BUNDLE --labels LABELS --shadow-of SCOPED --paired-run PAIRED
+--approval APPROVAL --max-usd CAP --out RESULT`. Keep all outputs local.
+Rescore with `real report BUNDLE --labels LABELS --shadow-of SCOPED
+--paired-run PAIRED --run RESULT --out REPORT`. A changed opening or action
+requires new inference. A change to proof alone can be scored offline.
+
+The criterion writer sees public messages only through the opening.
+Two independent calls to the same judge then see the supplied action and
+the public conversation through observation. Only one receives the written
+criterion. Each selects an effect and a role-compatible later source turn
+or leaves the action open or uncertain. With no subsequent message both
+leave it open without a call. Replay verifies each input including the
+generated criterion.
+
+Compare exact states on actions with subsequent messages, then compare
+fulfillment with its evidence. Check both on the common subset with unique
+frozen matches. Only the two supplied-action arms isolate the effect of
+criteria. Their final judgments bypass discovery and reduction and cannot
+measure when a live alert would be safe to suppress.
+
+## On-arrival comparisons
+
+For a blind review in a different order, pass `--order order.json` to
+`scripts/label.py`. Use a separate blank sheet. The order file contains
+`bundle_sha256` and `tickets`, a permutation of all frozen ticket IDs.
+Only the display order changes. Mix difficult cases with controls and keep
+the selection reasons, drafts and predictions away from reviewers. The
+editor rejects a draft sheet or extra source context in this mode.
+Compare the completed sheet using `--reviewed-labels` on the same saved
+run. A subset chosen for disagreements cannot estimate overall accuracy.
+
+Current `scoped` reads record scope version 2. A single empty action quote
+selects the exact supplied promise. Each part of a split needs a distinct
+literal span. The paired batch keeps a whole target and a local mapping
+from parts to that target. Archived decisions retain their original
+question set. Never attach old judgments to a new batch.
+
+For notifications, select the event clause in the promise. A separate
+question asks which reply sentence reports that the event happened.
+The event and delivery answers must agree on the sentence. This is a
+consistency check within one model response. It cannot verify an external
+action. Review blocked partial reports against the linked opening and
+reply even if both models agree. The outcome and repeat projections keep
+the original dated decisions.
+
+For the same commands above, set `shadow_rule` in the scoped approval to
+`0012` for answer review or `0013` for outcome, collective report and
+dispute review. The source hash must still match. These comparisons replay
+the frozen proposals and checks in order. The alternate trace supplies
+the card at the deadline. The report counts breaches and unconfirmed
+claims separately and together at the final observation. These are
+potential notices, excluding reminders and retries. The reviewed
+fulfillment denominator includes missed openings. Shared openings cannot
+earn source credit from a guess about which action was delivered.
+
+Two additional comparisons use the same runner and source requirements.
+
+- `context` builds on 0013. For an undated update, link a literal customer
+  description already available at opening. With no dated company rival,
+  require separate subject and delivery judgments on the same obligation
+  and sentence of the new message. Both select from the same IDs. The
+  verifier sees the original sources without the proposed outcome type.
+  Keep the issue link as context only. An identical company message after
+  the opening cannot supply new information twice. An existing claim
+  still needs confirmation. A separate check sees only the reply and the
+  selected sentence. It must extract a literal factual clause. The
+  context checks use separate prompts on the same short-output model
+  preset, so their errors can be correlated.
+- `openings` checks each uncovered passage of the public message for new
+  work owed by the sender. A second call sees the passage and message
+  without the proposed owner. It must independently identify the same
+  owner and a unique literal clause. No date is required. Any timing
+  must agree with the source. The reducer tests the additional proposals
+  together on the same prefix. Only suggestions passing that check count
+  toward potential opening coverage. They never enter the tracked card,
+  affect a dispute, produce an alert or receive fulfillment credit.
+
+The report separates an entirely missing opening from a partially
+recognized group. It shows correct evidence over matched single actions
+and over all expected fulfillments after the usual identity exclusions.
+The latter includes missing and shared openings. A match on message
+and owing side is a lead for review, not proof of action identity.
+
+These are benchmark comparisons. Frozen reads cannot measure changes to
+the production extractor. Keep the local review sheet and scores private.
+
+An incomplete on-arrival report identifies model review failures and
+budget stops. Score those tickets with the original trace in both arms
+and omit them from review-stage counts. This conservative comparison
+describes reverting the entire affected ticket. It cannot establish
+accuracy for a complete run. The ledger includes spending on interrupted
+tickets even when their individual usage is missing. Compare exact breach
+keys at their own deadlines and at the final observation separately.
+Unchanged keys alone say nothing about whether an alert was warranted.

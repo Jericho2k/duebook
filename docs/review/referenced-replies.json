@@ -1,0 +1,16 @@
+[
+  ["I01","cacbc",["Сколько мест в читальном зале?","Сообщу вместимость зала во вторник.","Берём класс из тридцати человек.","В зале сорок два места.","Тогда поместимся."],[[2,6,"open","fulfilled"]]],
+  ["I02","cacbc",["Does the opal glaze contain lead?","I'll investigate and get back to you about the opal glaze by Friday.","My child uses this mug.","The opal glaze contains no lead.","Good to know."],[[2,9,"open","fulfilled"]]],
+  ["I03","cacbc",["Можно ли взять с собой велосипед?","Сообщу правила перевозки велосипедов завтра.","Велосипед складной.","Складные велосипеды перевозятся в чехле бесплатно.","Какой размер чехла нужен?"],[[2,6,"open","fulfilled"]]],
+  ["I04","cacbc",["Why did the kiln shut down?","We will report back on the kiln fault on Thursday.","It stopped at noon.","The kiln fault came from a blown fuse.","Who sells the spare?"],[[2,8,"open","fulfilled"]]],
+  ["I05","cacbc",["What does an Alpine locker cost?","I'll tell you the Alpine locker price tomorrow.","I also use a Valley locker.","The Valley locker price is £12.","And Alpine?"],[[2,6,"open","open"]]],
+  ["I06","cacbc",["Где брать пропуск?","Сообщу адрес выдачи пропусков в пятницу.","Окно на первом этаже?","Адрес выдачи пропусков ещё уточняется.","До сих пор жду."],[[2,9,"open","open"]]],
+  ["I07","cacbc",["Can I order silk samples?","I'll let you know the shipping rate by Thursday.","To a rural address.","Which shipping rate do you need, air or rail?","Rail, please."],[[2,8,"open","open"]]],
+  ["I08","cacbc",["Есть тарифы для студентов?","Сообщу стоимость абонемента в среду.","Стоимость абонемента?","Две тысячи рублей.","Есть оплата частями?"],[[2,7,"open","fulfilled"]]],
+  ["I09","cacbc",["The left hinge is bent.","I'll tell you the hinge repair price on Friday.","Hinge repair price?","£27.","Does that include tax?"],[[2,9,"open","fulfilled"]]],
+  ["I10","cacbc",["The porch light is cracked.","I'll tell you the porch light price on Friday.","Garage light price?","£44.","Still need the other price."],[[2,9,"open","open"]]],
+  ["I11","cacbc",["My print is fading.","I'll get back to you about the print warranty by Thursday.","I can attach a photo.","We'll check with the lab and get back to you about the print warranty.","The paper is matte."],[[2,8,"open","open"]]],
+  ["I12","cacbc",["Нужен ответ по клубной карте.","Сообщу остаток баллов на карте 344 во вторник.","И по второй тоже.","Сообщу остаток баллов на карте 355 в четверг.","Хорошо."],[[2,6,"open","open"],[4,8,null,"open"]]],
+  ["I13","cacbc",["Is the shower working?","The water is back. We will close this case on Thursday because the inspection passed.","Can I see the checklist?","It is at the desk.","Understood."],[[2,8,"open","open"]]],
+  ["I14","cacbc",["The curtain rod fits now.","Consider the case closed. If the bracket slips, contact us on Tuesday.","Where is the receipt?","Inside the carton.","I see it."],[]]
+]
