@@ -1665,3 +1665,65 @@ def test_last_turn_needs_no_inference_and_sibling_promises_remain_distinct():
     }
     with pytest.raises(ValueError, match="incomplete criteria review"):
         list(real.known_answers(ticket, targets, replace(run, failure="timeout")))
+
+
+def test_first_closure_keeps_premature_and_incorrect_actions_even_after_correction():
+    votes = [(3, "claimed"), (4, "delivered"), (5, "disputed"), (6, "confirmed")]
+    assert real._first_close(votes, "fulfilled", [6]) == (4, "fulfilled", "early")
+    assert real._first_close(votes, "claimed", [3])[2] == "wrong"
+    assert real._first_close(votes, "unknown", [])[2] == "unjudged"
+    assert real._first_close([(4, "cancelled")], "fulfilled", [6])[2] == "wrong"
+
+
+def test_all_contexts_reuse_frozen_criterion_without_exposing_future_turns(tmp_path, monkeypatch):
+    pytest.importorskip("numpy")
+    ticket, base = _shadow_ticket()
+    target = dict(opening=2, side="company", action="supply kiln location")
+    test = dict(kind="answer", criterion="Where is the kiln?")
+    turns = real.public_turns(ticket)
+    answer = dict(criterion=test, plain={"decision": "open 0"}, explicit={"decision": "open 0"})
+    for stage in real.STAGES:
+        answer[stage + "_sha256"] = real.known_input(target, turns, stage, test)[2]
+    frozen = replace(base, method="criteria", detail={"answers": [answer]},
+                     usage=real.Usage(calls=3, reported_usd=.01))
+    case_ = _shadow_case()
+    bundle = {"cases": [case_]}
+    sheet = real.annotation_sheet(bundle, "sha")
+    label = sheet["tickets"][0]
+    label.update(annotator=DRAFT_ANNOTATOR, commitments=[dict(
+        id="a", action=target["action"], owner_side="company", owner_actor_id=None,
+        opening=[dict(message_id="2", quote="kiln location")],
+        deadline=dict(kind="absent", at=None, evidence=[]),
+        fulfillment=dict(state="fulfilled", evidence=[dict(message_id="4", quote="Bremen")]))])
+    labels = {case_["id"]: label}
+    path, original, out = [tmp_path / f"{n}.json" for n in range(3)]
+    write(path, sheet)
+    hashes = dict(bundle_sha256="sha", labels_sha256=digest(path))
+    source = hashes | dict(shadow_rule="criteria", route=real.ROUTE, runs=[real.saved(frozen)])
+    write(original, source)
+    inputs, estimate = real.arrival_plan(bundle, labels, source)
+    assert estimate["judgments"] == 8
+    for (_, seq, _, _), messages, _, _ in inputs["M1"]:
+        data = json.loads(messages[-1]["content"])
+        assert data["test"] == test and data["latest"][0] == seq
+        assert all(t[0] < seq for t in data["context"])
+        assert ("Bremen" in str(data)) == (seq == 5)
+
+    def respond(url, *, json, **kwargs):
+        from json import loads
+        seq = loads(json["messages"][1]["content"])["latest"][0]
+        text = '{"effect":"delivered"}' if seq == 5 else '{"effect":"none"}'
+        return httpx.Response(200, json={"choices": [{"message": {"content": text}}],
+                                        "usage": {"cost": .0001, "prompt_tokens": 10}})
+
+    monkeypatch.setenv("DUEBOOK_OPENROUTER_API_KEY", "fake")
+    monkeypatch.setattr(httpx, "post", respond)
+    approval = hashes | dict(approved_by="test", rights_and_provider_basis="mock only",
+        route=real.ROUTE, external_inference=True, max_usd=.1, shadow_rule="arrival",
+        shadow_of=digest(original), estimate=estimate)
+    real.live(bundle, path, "sha", approval, .1, out, original)
+    record = read(out)
+    assert real.report(bundle, labels, record, original).count("fulfilled #5 exact") == 4
+    record["runs"][0]["detail"]["answers"].popitem()
+    with pytest.raises(ValueError, match="incomplete arrival"):
+        real.report(bundle, labels, record, original)

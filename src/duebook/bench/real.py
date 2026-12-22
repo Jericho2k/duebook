@@ -21,10 +21,13 @@ from ..lifecycle import NoticeKind, notices
 from ..store.codec import decode_card
 from ..temporal import WorkCalendar
 from .baselines.full_context import (
+    CONTEXTS,
     LEDGER_TOKENS,
     STAGES,
+    ArrivalReview,
     FullContext,
     KnownPromises,
+    arrival_inputs,
     known_answers,
     known_input,
     ledger_bound,
@@ -54,7 +57,8 @@ from .score import Counts
 
 ROUTE = "OpenRouter / DeepInfra FP8 / " + DEFAULT_MODEL
 PAIRED_ROUTE = ROUTE + " + Google Vertex global / " + DECISION_MODEL
-SHADOW = {"paired": DecisionReview, "ledger": FullContext, "criteria": KnownPromises,
+SHADOW = {"arrival": ArrivalReview,
+          "paired": DecisionReview, "ledger": FullContext, "criteria": KnownPromises,
           "0011": EvidenceReview, "0012": AnswerReview,
           "0013": AnswerReview, "context": AnswerReview, "openings": AnswerReview,
           "scoped": AnswerReview}
@@ -151,6 +155,31 @@ def criteria_estimate(bundle, labels):
                              + 70 * len(hashes) * price.output_per_m) / 1e6}
 
 
+def arrival_plan(bundle, labels, source):
+    if source.get("shadow_rule") != "criteria" or source["route"] != ROUTE:
+        raise ValueError("need the frozen criteria comparison")
+    runs = {r["ticket"]: run_of(r) for r in source["runs"]}
+    if len(runs) != len(source["runs"]) or set(runs) != set(labels):
+        raise ValueError("incomplete frozen criteria")
+    inputs = {}
+    hashes = []
+    size = calls = 0
+    for case in bundle["cases"]:
+        key = case["id"]
+        targets = known_targets(case, labels[key])
+        rows = list(arrival_inputs(to_ticket(case), targets, runs[key]))
+        inputs[key] = rows
+        unique = {k[-1]: n for k, _, _, n in rows}
+        calls += len(unique)
+        size += sum(unique.values())
+        hashes.extend(k for k, _, _, _ in rows)
+    price = PRICES[DEFAULT_MODEL]
+    return inputs, dict(route=ROUTE, calls=calls, judgments=len(hashes), max_tokens=64,
+                        inputs_sha256=hashlib.sha256(json.dumps(hashes).encode()).hexdigest(),
+                        expected_usd=(size / 3 * price.input_per_m
+                                      + 12 * calls * price.output_per_m) / 1e6)
+
+
 def annotation_sheet(bundle, bundle_sha):
     return {
         "bundle_sha256": bundle_sha,
@@ -239,6 +268,7 @@ def private_method(ledger):
 def live(bundle, labels_path, bundle_sha, approval, max_usd, out, baseline=None, paired_run=None):
     projection = estimate(bundle)
     labels, labels_sha = read_frozen(labels_path)
+    arrival = approval.get("shadow_rule") == "arrival"
     paired = approval.get("shadow_rule") == "paired"
     simple = approval.get("shadow_rule") == "ledger"
     criteria = approval.get("shadow_rule") == "criteria"
@@ -249,11 +279,16 @@ def live(bundle, labels_path, bundle_sha, approval, max_usd, out, baseline=None,
         projection = paired_estimate(bundle)
     if simple:
         projection = ledger_estimate(bundle)
-    if criteria:
+    if arrival:
+        if not baseline:
+            raise ValueError("provide frozen criteria")
+        indexed = reviewed(bundle, labels, bundle_sha)
+        inputs, projection = arrival_plan(bundle, indexed, read(baseline))
+    elif criteria:
         indexed = reviewed(bundle, labels, bundle_sha)
         projection = criteria_estimate(bundle, indexed)
     preflight(bundle_sha, labels_sha, approval, projection, max_usd, route)
-    if not criteria:
+    if not (criteria or arrival):
         indexed = reviewed(bundle, labels, bundle_sha)
     metadata = {}
     if baseline:
@@ -288,7 +323,11 @@ def live(bundle, labels_path, bundle_sha, approval, max_usd, out, baseline=None,
     # An interrupted run keeps its partial journal. Reusing its name would reset the spend ledger.
     journal.touch(exist_ok=False, mode=0o600)
     ledger = Ledger(max_usd, PRICES[DEFAULT_MODEL])
-    if criteria:
+    if arrival:
+        client = decision_client(os.environ["DUEBOOK_OPENROUTER_API_KEY"], DEFAULT_MODEL)
+        methods = [ArrivalReview(replace(client, max_tokens=projection["max_tokens"]),
+                                 ledger, inputs)]
+    elif criteria:
         client = decision_client(os.environ["DUEBOOK_OPENROUTER_API_KEY"], DEFAULT_MODEL)
         targets = {c["id"]: list(known_targets(c, indexed[c["id"]]).values())
                    for c in bundle["cases"]}
@@ -309,7 +348,8 @@ def live(bundle, labels_path, bundle_sha, approval, max_usd, out, baseline=None,
                       else EvidenceReview(method, frozen))
         methods = [method]
     started = time.perf_counter()
-    runs = run_all(methods, [to_ticket(c) for c in bundle["cases"]], 4 if paired or criteria else 1,
+    workers = 12 if arrival else 4 if paired or criteria else 1
+    runs = run_all(methods, [to_ticket(c) for c in bundle["cases"]], workers,
                    journal=journal)
     write(
         out,
@@ -749,8 +789,107 @@ def _alert_sources(alerts):
     return ", ".join(f"#{seq} at {due.isoformat()}" for seq, due in alerts.elements()) or "—"
 
 
+def _first_close(events, state, evidence):
+    """Never let later votes erase the first proposed terminal change."""
+    for seq, effect in events:
+        if effect not in ("delivered", "confirmed", "fulfilled", "cancelled", "superseded"):
+            continue
+        outcome = "fulfilled" if effect in ("delivered", "confirmed") else effect
+        if state == "unknown":
+            grade = "unjudged"
+        elif outcome != state:
+            grade = "wrong"
+        elif seq < min(evidence):
+            grade = "early"
+        else:
+            grade = "exact" if seq in evidence else "late"
+        return seq, outcome, grade
+    return None, None, "miss" if state == "fulfilled" else "quiet"
+
+
+def _arrival_report(bundle, labels, record, baseline):
+    source, sha = read_frozen(baseline)
+    if (sha != record["shadow_of"] or record["route"] != ROUTE or
+            any(record[k] != source[k] for k in ("bundle_sha256", "labels_sha256"))):
+        raise ValueError("wrong frozen criteria comparison")
+    inputs, projection = arrival_plan(bundle, labels, source)
+    runs = {r["ticket"]: run_of(r) for r in record["runs"]}
+    frozen = {r["ticket"]: run_of(r) for r in source["runs"]}
+    if (projection != record["estimate"] or set(runs) != set(labels)
+            or len(runs) != len(record["runs"])
+            or not math.isclose(sum(r.usage.reported_usd or 0 for r in runs.values()),
+                                record["spend_usd"], abs_tol=1e-10)):
+        raise ValueError("inconsistent arrival comparison")
+    counts = defaultdict(Counter)
+    lines = []
+    for case in bundle["cases"]:
+        key, ticket = case["id"], to_ticket(case)
+        run = runs[key]
+        answers = run.detail["answers"]
+        if (run.failure or run.method != "arrival" or run.usage.calls != len(answers)
+                or (answers and run.usage.reported_usd is None)
+                or set(answers) != {k[-1] for k, *_ in inputs[key]}):
+            raise ValueError("incomplete arrival judgments")
+        history = defaultdict(list)
+        for (cid, seq, arm, digest), _, schema, _ in inputs[key]:
+            effect = answers[digest]
+            if effect not in schema["properties"]["effect"]["enum"]:
+                raise ValueError("invalid arrival vote")
+            history[cid, arm].append((seq, effect))
+        targets = known_targets(case, labels[key])
+        refs = {c["id"]: c["fulfillment"] for c in labels[key]["commitments"]}
+        ids = {m["id"]: i for i, m in source_messages(case, ticket).items()}
+        for cid, final in known_answers(ticket, targets, frozen[key]):
+            effect, seq = final["explicit"]
+            history[cid, "final"] = [(seq, effect)]
+            ref = refs[cid]
+            proof = [ids[m["message_id"]] for m in ref["evidence"]]
+            cells = []
+            for arm in ("final", *CONTEXTS):
+                votes = history[cid, arm]
+                seq, outcome, grade = _first_close(votes, ref["state"], proof)
+                m = counts[arm]
+                m[grade] += 1
+                m["expected"] += ref["state"] == "fulfilled"
+                m["closed"] += bool(seq)
+                m["fulfilled"] += outcome == "fulfilled"
+                m["false_fulfilled"] += grade == "wrong" and outcome == "fulfilled"
+                m["before"] += bool(seq and proof and ref["state"] != "unknown"
+                                    and seq < min(proof))
+                m["sourced"] += grade == "exact" and outcome == "fulfilled"
+                disputes = [i for i, v in votes if v == "disputed" and seq and i > seq]
+                m["challenged"] += bool(disputes)
+                cells.append(f"{outcome} #{seq} {grade}" + (f" disputed {disputes}" if disputes
+                             else "") if seq else grade)
+            lines.append(f"| {key} | {cid} | {targets[cid]['opening']} | {ref['state']} "
+                         f"{proof} | " + " | ".join(cells) + " |")
+    return "\n".join([
+        "# First proposed closures on supplied promises", "",
+        "Provisional against draft labels. Final is the earlier retrospective citation, "
+        "not a live decision. All other rows score the first terminal vote per action. "
+        "Wrong means the reference state differs. Wrong fulfillment is a subset. Early "
+        "requires the right state before its proof. Before reference also includes wrong "
+        "states preceding a cited claim or other outcome and can overlap wrong. "
+        "Unknown outcomes are unjudged. "
+        "A later dispute flags a challenge without erasing a closure.", "",
+        "| Context | Closed | Fulfilled | Exact fulfillment | Wrong | Wrong fulfillment | "
+        "Early | Before reference | Late | Unjudged | Later dispute |",
+        "|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|",
+        *(f"| {arm} | {m['closed']} | {m['fulfilled']} | {m['sourced']}/{m['expected']} | "
+          f"{m['wrong']} | {m['false_fulfilled']} | {m['early']} | {m['before']} | "
+          f"{m['late']} | {m['unjudged']} | "
+          f"{m['challenged']} |" for arm, m in counts.items()), "",
+        "| Ticket | Action | Opening | Reference | Final | History | Minimal | Targeted | Hybrid |",
+        "|---|---|---|---|---|---|---|---|---|", *lines, "",
+    ])
+
+
 def report(bundle, labels, record, baseline=None, outcomes=None, paired_run=None):
     rule = record.get("shadow_rule")
+    if rule == "arrival":
+        if not baseline or paired_run or outcomes:
+            raise ValueError("arrival report needs only --shadow-of CRITERIA")
+        return _arrival_report(bundle, labels, record, baseline)
     if rule in ("ledger", "criteria"):
         if not paired_run or not baseline or outcomes:
             raise ValueError(f"{rule} report needs --shadow-of and --paired-run only")
@@ -904,6 +1043,7 @@ def main(argv: Sequence[str]) -> None:
             mode = sub.add_mutually_exclusive_group()
             mode.add_argument("--paired", action="store_true")
             mode.add_argument("--ledger", action="store_true")
+            mode.add_argument("--arrival", nargs=2, type=Path, metavar=("LABELS", "CRITERIA"))
             mode.add_argument("--criteria", type=Path, metavar="LABELS")
         if command not in ("estimate", "review-status"):
             sub.add_argument("--out", required=True, type=Path)
@@ -932,7 +1072,11 @@ def main(argv: Sequence[str]) -> None:
         ):
             raise ValueError("a frozen Mendeley bundle is required")
         if args.cmd == "estimate":
-            if args.criteria:
+            if args.arrival:
+                sheet, frozen = args.arrival
+                indexed = reviewed(bundle, read(sheet), bundle_sha)
+                _, projection = arrival_plan(bundle, indexed, read(frozen))
+            elif args.criteria:
                 indexed = reviewed(bundle, read(args.criteria), bundle_sha)
                 projection = criteria_estimate(bundle, indexed)
             else:

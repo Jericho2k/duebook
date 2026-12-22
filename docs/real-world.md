@@ -374,3 +374,39 @@ accuracy for a complete run. The ledger includes spending on interrupted
 tickets even when their individual usage is missing. Compare exact breach
 keys at their own deadlines and at the final observation separately.
 Unchanged keys alone say nothing about whether an alert was warranted.
+
+## First closures on supplied promises
+
+Install the optional `retrieval` extra. Freeze the completed criteria run,
+its original action labels and the bundle. Use the existing runner with
+`real estimate BUNDLE --arrival LABELS CRITERIA`. A separate approval must
+bind this estimate, the bundle and label hashes, `shadow_rule` set to
+`arrival`, and `shadow_of` set to the criteria file hash. Keep the run,
+journal and reports private.
+
+```sh
+python -m duebook.bench.experiment real run BUNDLE --labels LABELS \
+  --shadow-of CRITERIA --approval APPROVAL --max-usd CAP --out RESULT
+python -m duebook.bench.experiment real report BUNDLE --labels LABELS \
+  --shadow-of CRITERIA --run RESULT --out REPORT
+```
+
+Ask about each new public turn following the supplied opening, even after a
+positive judgment. The only eligible proof is the incoming message. Every
+arm sees the same supplied target and frozen opening criterion. History
+includes all previous public messages. Minimal includes the opening alone.
+Targeted uses the opening, first and last preceding counterparty turns as
+request proxies, the previous turn and earlier competing action descriptions.
+Hybrid also selects up to two other messages by adding lexical and latent
+semantic cosine scores. Local truncated SVD uses half the prefix length
+as its rank and fits binary TF-IDF on that prefix only. A short ticket can
+provide little semantic structure. Identical requests within a ticket share
+one recorded answer. Replay checks input hashes before scoring.
+
+Grade the first proposed fulfillment, cancellation or replacement against
+the action's final reference state and earliest cited evidence. Keep wrong
+states separate from early votes on the right state. Unknown labels remain
+ungraded. A dispute flag identifies later contradictory evidence without
+resolving it. The final-only comparison cites historical turns retrospectively.
+These are hypothetical decisions outside the reducer. Neither the first
+vote nor a later challenge changes any live card or notice.
