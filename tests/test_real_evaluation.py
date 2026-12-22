@@ -1727,3 +1727,27 @@ def test_all_contexts_reuse_frozen_criterion_without_exposing_future_turns(tmp_p
     record["runs"][0]["detail"]["answers"].popitem()
     with pytest.raises(ValueError, match="incomplete arrival"):
         real.report(bundle, labels, record, original)
+
+
+def test_transfer_review_holds_sender_handoff_but_keeps_direct_news():
+    ticket, base, gemini = _scoped_news()
+    answers = gemini.detail["decisions"][-1]["answers"]
+    answers["effect_P1"] = {
+        "choice": "delivered", "type": "choice", "probabilities": {"delivered": 1}}
+    last = ticket.events[-1]
+    prior = replace(last, text="Thanks. We have already shared the results.")
+    changed = replace(ticket, events=(*ticket.events[:-1], prior))
+    assert {a for a, *_ in decisions.acceptance_replay(ticket, base, gemini)} == {
+        "transfer review", "guarded", "blocked review"}
+    assert {a for a, *_ in decisions.acceptance_replay(changed, base, gemini)} == {
+        "guarded", "blocked review"}
+
+
+def test_acceptance_retention_requires_same_promise_and_first_turn():
+    key = ("A", "id", 2, 4, 4, "fulfilled")
+    rows = [("guarded", key, "exact"),
+            ("transfer review", ("A", "other", 2, 4, 4, "fulfilled"), "exact"),
+            ("blocked review", ("A", "id", 2, 5, 4, "fulfilled"), "late")]
+    table = list(real._acceptance_table(rows))
+    assert "| transfer review | 1 | 0/1 | 0 | 0 | 0 | 0 |" in table
+    assert "| blocked review | 1 | 0/1 | 0 | 0 | 1 | 0 |" in table

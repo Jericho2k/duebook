@@ -410,3 +410,21 @@ ungraded. A dispute flag identifies later contradictory evidence without
 resolving it. The final-only comparison cites historical turns retrospectively.
 These are hypothetical decisions outside the reducer. Neither the first
 vote nor a later challenge changes any live card or notice.
+
+### Offline acceptance replay
+
+Run `real report BUNDLE --labels LABELS --shadow-of SCOPED --run PAIRED
+--out REPORT` to replay guarded Gemini at public message timestamps using
+stored judgments only. Two independent filters hold a proposed closure
+for review. One checks for first-person past transfers in the sender's
+cited message (for example “we already sent”). The other checks for a
+blocked review on that same promise and message. Neither changes the card.
+The text heuristic can miss paraphrases and can hold a real update that
+also mentions a transfer. It was chosen after inspecting development errors.
+
+Score the first accepted closure even if subsequently withdrawn. Match
+on unique opening and side, leaving unknown or ambiguous cases unjudged.
+Retention requires the same promise, turn and citation as a correct guarded
+fulfillment. Inspect held cases and unjudged closures before interpreting
+zero observed errors. This is a development comparison, pending independent
+adjudication and evaluation on unseen tickets.

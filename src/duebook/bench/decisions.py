@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 import math
+import re
 from collections import Counter
 from dataclasses import dataclass, replace
 from datetime import datetime
@@ -630,6 +631,39 @@ def scoped_variants(ticket, base, gemini, cutoff, context):
         if promises[positions[cid]].status != PromiseStatus.FULFILLED:
             _supply_update(promises, positions[cid], seq)
     yield "review_only", checked(promises)
+
+
+_TRANSFER = re.compile(
+    r"\b(?:i|we)\s+(?:(?:have|had|already|previously|earlier)\s+)*"
+    r"(?:sent|shared|provided|forwarded|emailed|delivered)\b", re.I)
+
+
+def acceptance_replay(ticket, base, gemini):
+    """Filter each guarded citation independently. A later new proof can still close."""
+    blocked = {(r["subject"]["id"], r["source"]) for r in base.detail["reviews"]
+               if r["decision"] == "blocked"}
+    seen = set()
+    for turn in ticket.events:
+        if not isinstance(turn, MessagePosted) or not turn.public or not turn.text.strip():
+            continue
+        card, _ = _at(base, turn.at)
+        view = dict(scoped_variants(ticket, base, gemini, turn.at, base))["gemini_repeats"]
+        sizes = Counter((p.seq, p.side) for p in view.promises)
+        for c, p in zip(card.commitments, view.promises, strict=True):
+            if p.status not in ("fulfilled", "cancelled", "superseded"):
+                continue
+            if not p.closed_seq or not 1 <= p.closed_seq <= turn.seq:
+                raise ValueError("missing or future closure source")
+            proof = ticket.events[p.closed_seq - 1]
+            if not isinstance(proof, MessagePosted) or not proof.public:
+                raise ValueError("nonpublic closure source")
+            transfer = (p.status == "fulfilled" and proof.author.side == p.side
+                        and _TRANSFER.search(proof.text))
+            for arm, hold in (("guarded", False), ("transfer review", transfer),
+                              ("blocked review", (c.id, proof.id) in blocked)):
+                if not hold and (arm, c.id) not in seen:
+                    seen.add((arm, c.id))
+                    yield arm, c.id, turn.seq, p, sizes[p.seq, p.side] == 1
 
 
 def _supply_update(promises, index, seq):

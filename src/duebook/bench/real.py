@@ -35,7 +35,14 @@ from .baselines.full_context import (
     ledger_snapshots,
     public_turns,
 )
-from .decisions import DecisionReview, decision_client, opening_positions, split_evidence, variants
+from .decisions import (
+    DecisionReview,
+    acceptance_replay,
+    decision_client,
+    opening_positions,
+    split_evidence,
+    variants,
+)
 from .evidence import AnswerReview, EvidenceReview
 from .experiment import make_methods, run_all, run_of, saved
 from .meter import Ledger
@@ -670,6 +677,7 @@ def _paired_report(bundle, labels, record, baseline, outcomes, simple=None, crit
         ]
     counts, openings, split = defaultdict(Counter), defaultdict(Counter), defaultdict(Counter)
     audit, changes = defaultdict(Counter), []
+    acceptance = []
     conflicts = []
     controls = {}
     for case in bundle["cases"]:
@@ -696,6 +704,8 @@ def _paired_report(bundle, labels, record, baseline, outcomes, simple=None, crit
             frames = [from_card(decode_card(f["card"]), Checkpoint(
                 f["seq"], instant(f["at"]), Moment.MESSAGE))
                 for f in control[key].detail["event_trace"]]
+            if simple is None and not context:
+                acceptance.extend(_acceptance_rows(case, labels[key], ticket, control[key], b))
             timelines = {"baseline": frames, "gemini_repeats": frames}
             if simple is not None:
                 timelines["ledger"] = ledger_snapshots(ticket, simple[key], CALENDAR)
@@ -729,6 +739,8 @@ def _paired_report(bundle, labels, record, baseline, outcomes, simple=None, crit
             summary = ", ".join(f"{n} {effect}" for effect, n in sorted(leads.items()))
             notes.append(f"- {model} recorded {summary}")
         notes.append("")
+    if acceptance:
+        notes.extend(_acceptance_table(acceptance))
     if conflicts:
         notes.extend(["### Partial reports blocked during review", "",
                       "Check the original action and reply before accepting delivery.", "",
@@ -805,6 +817,49 @@ def _first_close(events, state, evidence):
             grade = "exact" if seq in evidence else "late"
         return seq, outcome, grade
     return None, None, "miss" if state == "fulfilled" else "quiet"
+
+
+def _acceptance_rows(case, label, ticket, base, gemini):
+    targets = known_targets(case, label)
+    refs = {c["id"]: c["fulfillment"] for c in label["commitments"]}
+    ids = {m["id"]: i for i, m in source_messages(case, ticket).items()}
+    for arm, cid, seq, p, unique in acceptance_replay(ticket, base, gemini):
+        matches = [k for k, t in targets.items() if t["opening"] == p.seq and t["side"] == p.side]
+        ref = refs[matches[0]] if unique and len(matches) == 1 else None
+        grade = "unjudged"
+        if ref:
+            proof = [ids[m["message_id"]] for m in ref["evidence"]]
+            grade = _first_close([(seq, p.status.value)], ref["state"], proof)[2]
+        yield arm, (case["id"], cid, p.seq, seq, p.closed_seq, p.status.value), grade
+
+
+def _acceptance_table(rows):
+    decisions = defaultdict(dict)
+    for arm, key, grade in rows:
+        decisions[arm][key] = grade
+    arms = ("guarded", "transfer review", "blocked review")
+    correct = {k for k, g in decisions["guarded"].items() if g == "exact" and k[-1] == "fulfilled"}
+    yield "### First closures on public replies"
+    yield ""
+    yield ("Transfer review holds sender reports of prior handoffs. Blocked review separately "
+           "holds citations blocked for that promise. Held cases can close on new evidence. "
+           "Kept requires the same exact fulfillment, first turn and citation. Early means "
+           "the right state before its proof. Ambiguous or unknown outcomes are unjudged.")
+    yield ""
+    yield "| Rule | Closed | Kept | Wrong | Early | Late | Unjudged |"
+    yield "|---|---:|---:|---:|---:|---:|---:|"
+    for arm in arms:
+        results = decisions[arm]
+        m = Counter(results.values())
+        yield (f"| {arm} | {len(results)} | {len(correct.intersection(results))}/{len(correct)} "
+               f"| {m['wrong']} | {m['early']} | {m['late']} | {m['unjudged']} |")
+    yield ""
+    yield "| Ticket | Promise | Opening | First | Proof | State | Guarded | Transfer | Blocked |"
+    yield "|---|---|---|---|---|---|---|---|---|"
+    for key in sorted({key for _, key, _ in rows}):
+        cells = [decisions[a].get(key, "—") for a in arms]
+        yield "| " + " | ".join([*map(str, key), *cells]) + " |"
+    yield ""
 
 
 def _arrival_report(bundle, labels, record, baseline):
