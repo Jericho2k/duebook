@@ -837,12 +837,15 @@ def _acceptance_table(rows):
     decisions = defaultdict(dict)
     for arm, key, grade in rows:
         decisions[arm][key] = grade
-    arms = ("guarded", "transfer review", "blocked review")
+    arms = ("guarded", "transfer review", "blocked review", "targeted match", "always match")
     correct = {k for k, g in decisions["guarded"].items() if g == "exact" and k[-1] == "fulfilled"}
     yield "### First closures on public replies"
     yield ""
     yield ("Transfer review holds sender reports of prior handoffs. Blocked review separately "
-           "holds citations blocked for that promise. Held cases can close on new evidence. "
+           "holds citations blocked for that promise. Both match rules retain transfer review. "
+           "Targeted requires a textual match for artifacts, findings, external actions and "
+           "blocked or ambiguous updates. Always extends this to every update. "
+           "Held cases can close on new evidence. "
            "Kept requires the same exact fulfillment, first turn and citation. Early means "
            "the right state before its proof. Ambiguous or unknown outcomes are unjudged.")
     yield ""
@@ -854,8 +857,9 @@ def _acceptance_table(rows):
         yield (f"| {arm} | {len(results)} | {len(correct.intersection(results))}/{len(correct)} "
                f"| {m['wrong']} | {m['early']} | {m['late']} | {m['unjudged']} |")
     yield ""
-    yield "| Ticket | Promise | Opening | First | Proof | State | Guarded | Transfer | Blocked |"
-    yield "|---|---|---|---|---|---|---|---|---|"
+    yield ("| Ticket | Promise | Opening | First | Proof | State | Guarded | Transfer | Blocked | "
+           "Targeted | Always |")
+    yield "|---|---|---|---|---|---|---|---|---|---|---|"
     for key in sorted({key for _, key, _ in rows}):
         cells = [decisions[a].get(key, "—") for a in arms]
         yield "| " + " | ".join([*map(str, key), *cells]) + " |"

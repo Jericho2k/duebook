@@ -1738,7 +1738,7 @@ def test_transfer_review_holds_sender_handoff_but_keeps_direct_news():
     prior = replace(last, text="Thanks. We have already shared the results.")
     changed = replace(ticket, events=(*ticket.events[:-1], prior))
     assert {a for a, *_ in decisions.acceptance_replay(ticket, base, gemini)} == {
-        "transfer review", "guarded", "blocked review"}
+        "transfer review", "guarded", "blocked review", "targeted match", "always match"}
     assert {a for a, *_ in decisions.acceptance_replay(changed, base, gemini)} == {
         "guarded", "blocked review"}
 
@@ -1751,3 +1751,40 @@ def test_acceptance_retention_requires_same_promise_and_first_turn():
     table = list(real._acceptance_table(rows))
     assert "| transfer review | 1 | 0/1 | 0 | 0 | 0 | 0 |" in table
     assert "| blocked review | 1 | 0/1 | 0 | 0 | 1 | 0 |" in table
+
+
+def test_ambiguous_announcement_must_address_the_original_request():
+    ticket, base, gemini = _scoped_news()
+    base.detail["reviews"][0]["decision"] = "ambiguous_target"
+    gemini.detail["decisions"][-1]["answers"]["effect_P1"] = {
+        "choice": "delivered", "type": "choice", "probabilities": {"delivered": 1}}
+    for extra, expected in [("", False), (" The kiln passed inspection.", True)]:
+        reply = replace(ticket.events[-1], text="A release is planned. Other work follows." + extra)
+        edited = replace(ticket, events=(*ticket.events[:-1], reply))
+        arms = {a for a, *_ in decisions.acceptance_replay(edited, base, gemini)}
+        assert "guarded" in arms
+        assert ("targeted match" in arms) == expected
+
+
+@pytest.mark.parametrize("kind, opening, reply, allowed", [
+    ("artifact", "We will send the diagnostic file.", "Settings file uploaded.", False),
+    ("artifact", "We will send queries shortly.", "Query attached.", True),
+    ("finding", "We will check why export failed.", "The upload is pending.", False),
+    ("external", "We will start working on outstanding requests.", "The fix works.", False),
+])
+def test_match_checks_the_selected_action(kind, opening, reply, allowed):
+    ticket, base = _shadow_ticket(opening, reply)
+    card = decode_card(base.detail["event_trace"][-1]["card"])
+    proof = ticket.events[-1] if kind != "external" else replace(ticket.events[3], text=reply)
+    assert decisions._aligned(ticket, card.commitments[0], {"result": kind}, proof) is allowed
+
+
+def test_short_confirmation_inherits_only_the_preceding_public_question():
+    ticket, base = _shadow_ticket("We will provide a fix.")
+    c = decode_card(base.detail["event_trace"][-1]["card"]).commitments[0]
+    first, opening, handoff, customer, agent = ticket.events
+    proof = replace(customer, seq=5, text="Confirmed")
+    for private in (True, False):
+        prompt = replace(agent, seq=4, public=not private, text="Please confirm it is resolved.")
+        edited = replace(ticket, events=(first, opening, handoff, prompt, proof))
+        assert decisions._aligned(edited, c, {"result": "external"}, proof) == (not private)

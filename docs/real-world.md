@@ -428,3 +428,18 @@ Retention requires the same promise, turn and citation as a correct guarded
 fulfillment. Inspect held cases and unjudged closures before interpreting
 zero observed errors. This is a development comparison, pending independent
 adjudication and evaluation on unseen tickets.
+
+The same report also compares two textual filters after transfer review.
+Both require the named artifact terms in the reply, a shared term for
+findings (using the preceding customer request for a generic investigation),
+and a recipient confirmation matching the external action. A bare yes or
+confirmed can use the preceding public confirmation question. Targeted
+matching checks the linked request for updates flagged as ambiguous or
+blocked. Always matching checks every update. Both use only the cited
+message and earlier public evidence. Existing judgments propose closures.
+
+These are English vocabulary heuristics developed on reviewed cases.
+Shared words can occur in unrelated clauses or denials. Paraphrases and
+masked identifiers can lose useful evidence. Evaluate against separately
+reviewed promise IDs, first turns and citations as well as the draft labels.
+Keep the two scores separate. A held proposal is a review candidate.

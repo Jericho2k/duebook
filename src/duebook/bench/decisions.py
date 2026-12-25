@@ -638,10 +638,63 @@ _TRANSFER = re.compile(
     r"(?:sent|shared|provided|forwarded|emailed|delivered)\b", re.I)
 
 
+_GENERIC = {
+    "about", "after", "again", "all", "also", "and", "any", "are",
+    "asap", "before", "being", "but", "can", "cant", "case", "check",
+    "checking", "could", "customer", "did", "file", "files", "for", "from",
+    "further", "get", "has", "have", "his", "how", "into", "investigation",
+    "issue", "issues", "its", "kindly", "more", "need", "not", "now",
+    "one", "our", "out", "please", "provide", "required", "send", "share",
+    "she", "should", "some", "that", "the", "their", "them", "then",
+    "there", "these", "this", "too", "update", "was", "who", "why",
+    "will", "with", "working", "would", "you", "your", "note", "greetings",
+    "soon", "soonest", "shortly", "today", "tomorrow", "immediately", "later",
+}
+
+
+def _terms(text):
+    """Masked tokens and generic support vocabulary cannot identify a deliverable."""
+    words = re.findall(r"\b[a-z]{3,}\b", text.lower())
+    return {w[:-3] + "y" if w.endswith("ies") else w.removesuffix("s")
+            for w in words if w not in _GENERIC}
+
+
+def _aligned(ticket, c, kind, proof):
+    """Require a textual link for higher-risk closures, never infer a closure from it."""
+    action = _terms(c.source.quote)
+    evidence = _terms(proof.text)
+    result = kind.get("result")
+    if result == "update":
+        issue = _issue(ticket, c, kind)
+        return bool(issue and _terms(issue[1]) & evidence)
+    if result == "artifact":
+        return bool(action and action <= evidence)
+    if result == "finding":
+        if not action:
+            request = next((e for e in reversed(ticket.events[:c.source.seq - 1])
+                            if isinstance(e, MessagePosted) and e.public
+                            and e.author.side != c.owner.side and e.text.strip()), None)
+            action = _terms(request.text) if request else set()
+        return bool(action & evidence)
+    if result != "external" or proof.author.side == c.owner.side:
+        return False
+    # A short confirmation inherits the immediately preceding explicit question.
+    if proof.text.strip(" .!").lower() in {"confirmed", "yes"}:
+        last = next((e for e in reversed(ticket.events[c.source.seq:proof.seq - 1])
+                     if isinstance(e, MessagePosted) and e.public and e.text.strip()), None)
+        if last and last.author.side == c.owner.side and "confirm" in last.text.lower():
+            evidence = _terms(last.text)
+    if evidence & {"fixed", "resolved"}:
+        evidence.add("fix")
+    return bool(action and action <= evidence)
+
+
 def acceptance_replay(ticket, base, gemini):
     """Filter each guarded citation independently. A later new proof can still close."""
-    blocked = {(r["subject"]["id"], r["source"]) for r in base.detail["reviews"]
-               if r["decision"] == "blocked"}
+    flags = {}
+    for row in base.detail["reviews"]:
+        key = row["subject"]["id"], row["source"]
+        flags.setdefault(key, set()).add(row["decision"])
     seen = set()
     for turn in ticket.events:
         if not isinstance(turn, MessagePosted) or not turn.public or not turn.text.strip():
@@ -659,8 +712,14 @@ def acceptance_replay(ticket, base, gemini):
                 raise ValueError("nonpublic closure source")
             transfer = (p.status == "fulfilled" and proof.author.side == p.side
                         and _TRANSFER.search(proof.text))
+            checks = flags.get((c.id, proof.id), set())
+            kind = base.detail["kinds"].get(c.id, {})
+            mismatch = p.status == "fulfilled" and not _aligned(ticket, c, kind, proof)
+            risky = kind.get("result") != "update" or checks & {"ambiguous_target", "blocked"}
             for arm, hold in (("guarded", False), ("transfer review", transfer),
-                              ("blocked review", (c.id, proof.id) in blocked)):
+                              ("blocked review", "blocked" in checks),
+                              ("targeted match", transfer or (risky and mismatch)),
+                              ("always match", transfer or mismatch)):
                 if not hold and (arm, c.id) not in seen:
                     seen.add((arm, c.id))
                     yield arm, c.id, turn.seq, p, sizes[p.seq, p.side] == 1
