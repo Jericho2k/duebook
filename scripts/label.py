@@ -8,7 +8,7 @@ from pathlib import Path
 from stat import S_IWUSR
 
 from duebook.bench.real import annotation_sheet
-from duebook.bench.real_labels import DRAFT_ANNOTATOR, STATES, UNCLEAR, validate
+from duebook.bench.real_labels import DRAFT_ANNOTATOR, OUTCOMES, STATES, UNCLEAR, validate
 from duebook.bench.real_sources import digest, read_frozen, write
 
 PAGE = r"""<!doctype html>
@@ -36,7 +36,12 @@ PAGE = r"""<!doctype html>
 <label>Thread <select id="thread" disabled></select></label>
 <output id="status" aria-live="polite">Loading frozen transcripts…</output>
 <main hidden>
-  <section><h2>Messages</h2><div id="messages"></div></section>
+  <section><h2>Messages</h2>
+    <p>Record the promise and what would satisfy it before revealing the reply.</p>
+    <button id="next">Reveal next message</button><button id="all">Show full thread</button>
+    <span id="position"></span>
+    <div id="messages"></div>
+  </section>
   <section>
     <h2>Annotations</h2>
     <p>Highlight text in a message, then choose <strong>Use selection</strong> in a quote row.</p>
@@ -53,6 +58,13 @@ PAGE = r"""<!doctype html>
   <fieldset>
     <legend>Promise</legend>
     <label>Action <input class="action" required></label>
+    <label>What was promised? <select class="outcome-type"></select></label>
+    <label>What would count as keeping it? <textarea class="criterion" rows="2"></textarea></label>
+    <small>Judge this from the opening. Record separate promises only for independently
+    owed results. A new status can satisfy an update. A notification needs news that the
+    promised trigger occurred. A finding needs a result. An artifact must be present.
+    A report of external work is only a claim. Cite the earliest sufficient evidence.
+    If unsure, leave the state unknown.</small>
     <label>Owing side
       <select class="side"><option>company</option><option>customer</option></select></label>
     <label>Owner actor ID, if known <input class="actor"></label>
@@ -66,6 +78,11 @@ PAGE = r"""<!doctype html>
         <input class="at" placeholder="2017-10-06T18:00:00Z"></label>
       <label>Deadline note <input class="deadline-note"></label>
       <div class="deadline"></div>
+      <label>Company outcome at the exact deadline
+        <select class="timing"></select></label>
+      <p>Quote evidence of delivery by the deadline or of outstanding work at or
+        after it. Leave unknown when the only evidence is silence or a late reply.</p>
+      <div class="proof"></div>
     </fieldset>
     <fieldset>
       <legend>Outcome</legend>
@@ -168,6 +185,8 @@ function entry(container, kind, value) {
   if (kind === "commitment") {
     item.dataset.id = value.id;
     const action = field("action", value.action);
+    const type = field("outcome-type", value.outcome || "", ["", ...data.outcomes]);
+    const criterion = field("criterion", value.criterion || "");
     const side = field("side", value.owner_side);
     const actor = field("actor", value.owner_actor_id || "");
     const opening = quotes("opening", value.opening.length ? value.opening : [{}]);
@@ -175,13 +194,19 @@ function entry(container, kind, value) {
     const at = field("at", value.deadline.at || "");
     const note = field("deadline-note", value.deadline.note || "");
     const dueEvidence = quotes("deadline", value.deadline.evidence);
+    const review = value.deadline.review;
+    const timing = field("timing", review?.result || "unknown", ["unknown", "met", "breached"]);
+    const proof = quotes("proof", review?.evidence || []);
     const state = field("state", value.fulfillment.state, data.states);
     const outcome = quotes("outcome", value.fulfillment.evidence);
     item.read = () => ({
       id: value.id, action: action(), owner_side: side(), owner_actor_id: actor() || null,
       opening: opening(),
+      ...(type() || criterion() ? {outcome: type(), criterion: criterion()} : {}),
       deadline: {kind: deadline(), at: deadline() === "exact" ? at() : null,
-                 evidence: dueEvidence(), ...(note() ? {note: note()} : {})},
+                 evidence: dueEvidence(), ...(note() ? {note: note()} : {}),
+                 ...(timing() === "unknown" ? {} :
+                   {review: {result: timing(), evidence: proof()}})},
       fulfillment: {state: state(), evidence: outcome()},
     });
   } else {
@@ -192,6 +217,19 @@ function entry(container, kind, value) {
   }
   item.querySelector(":scope > .remove").onclick = () => { item.remove(); dirty = true; };
   container.append(item);
+}
+
+function reveal(count) {
+  const list = byId("messages");
+  const end = Math.min(count, list.children.length);
+  Array.from(list.children).forEach((el, i) => { el.hidden = i >= end; });
+  byId("position").textContent = end + " of " + list.children.length;
+  byId("next").hidden = byId("all").hidden = end === list.children.length;
+  byId("next").onclick = () => {
+    reveal(end + 1);
+    list.scrollTop = list.children[end].offsetTop - list.firstChild.offsetTop;
+  };
+  byId("all").onclick = () => reveal(list.children.length);
 }
 
 function show(id) {
@@ -212,6 +250,9 @@ function show(id) {
     article.append(heading, body);
     byId("messages").append(article);
   }
+  const started = original.review === "complete" || original.commitments.length ||
+                  original.ambiguous.length;
+  reveal(started ? active.messages.length : 1);
   byId("messages").scrollTop = 0;
   byId("annotator").value = original.annotator === data.draft_annotator ? "" : original.annotator;
   byId("complete").checked = original.review === "complete";
@@ -252,6 +293,8 @@ byId("unclear").onclick = () => {
 
 byId("editor").onsubmit = async event => {
   event.preventDefault();
+  if (byId("complete").checked && !byId("next").hidden)
+    return status("Read the entire thread before marking it reviewed.", true);
   const ticket = {
     ...original, annotator: byId("annotator").value.trim() || original.annotator,
     review: byId("complete").checked ? "complete" : "pending",
@@ -266,7 +309,9 @@ byId("editor").onsubmit = async event => {
     });
     if (!response.ok) throw Error(await response.text());
     data.labels.tickets[data.labels.tickets.indexOf(original)] = ticket;
+    const visible = byId("messages").querySelectorAll("article:not([hidden])").length;
     show(ticket.ticket_id);
+    reveal(visible);
     byId("status").textContent = "Saved · " + byId("status").textContent;
   } catch (error) {
     status(error.message, true);
@@ -292,7 +337,8 @@ fetch("/data").then(response => {
 
 
 class Labels:
-    def __init__(self, bundle_path: Path, path: Path, source_review: Path | None = None):
+    def __init__(self, bundle_path: Path, path: Path, source_review: Path | None = None,
+                 *, order: Path | None = None):
         bundle, bundle_sha = read_frozen(bundle_path)
         self.cases = {case["id"]: case for case in bundle["cases"]}
         if bundle["schema"] != 1 or not self.cases or any(
@@ -319,6 +365,17 @@ class Labels:
             ):
                 raise ValueError("label file does not match the frozen bundle")
             self.sheet = sheet
+        self.order = list(self.cases)
+        if order:
+            queue, _ = read_frozen(order)
+            self.order = queue["tickets"]
+            if (queue["bundle_sha256"] != bundle_sha or not isinstance(self.order, list)
+                    or sorted(self.order) != sorted(self.cases)):
+                raise ValueError("review order must cover the frozen bundle exactly once")
+            if source_review or any(
+                t["annotator"] == DRAFT_ANNOTATOR for t in self.sheet["tickets"]
+            ):
+                raise ValueError("blind review requires a separate sheet and public turns only")
 
     def messages(self, case):
         eligible = {m["id"]: m for m in case["messages"]}
@@ -331,16 +388,18 @@ class Labels:
             }
 
     def data(self):
+        labels = {t["ticket_id"]: t for t in self.sheet["tickets"]}
         return {
             "cases": [
                 {
-                    "id": case["id"],
-                    "messages": list(self.messages(case)),
+                    "id": key,
+                    "messages": list(self.messages(self.cases[key])),
                 }
-                for case in self.cases.values()
+                for key in self.order
             ],
-            "labels": self.sheet,
+            "labels": self.sheet | {"tickets": [labels[key] for key in self.order]},
             "states": sorted(STATES),
+            "outcomes": OUTCOMES,
             "unclear": sorted(UNCLEAR),
             "draft_annotator": DRAFT_ANNOTATOR,
         }
@@ -356,6 +415,10 @@ class Labels:
             raise ValueError("Invalid thread review.")
         if ticket["review"] == "complete" and ticket["annotator"].strip() in ("", DRAFT_ANNOTATOR):
             raise ValueError("Enter your name before marking the thread reviewed.")
+        if ticket["review"] == "complete" and any(
+            "outcome" not in c for c in ticket["commitments"]
+        ):
+            raise ValueError("Choose an outcome and write a criterion for every promise.")
         validate(case, ticket)
         updated = self.sheet["tickets"].copy()
         updated[index] = ticket
@@ -417,8 +480,11 @@ if __name__ == "__main__":
     parser.add_argument("bundle", type=Path)
     parser.add_argument("labels", type=Path)
     parser.add_argument("--source-review", type=Path)
+    parser.add_argument("--order", type=Path, help="frozen blind review order")
+    parser.add_argument("--port", type=int, default=8765)
     args = parser.parse_args()
     try:
-        run_server(Labels(args.bundle, args.labels, args.source_review))
+        labels = Labels(args.bundle, args.labels, args.source_review, order=args.order)
+        run_server(labels, args.port)
     except (OSError, ValueError, KeyError) as error:
         parser.error(str(error))

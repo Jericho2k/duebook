@@ -143,6 +143,25 @@ def test_a_conditional_offer_and_its_outcome_are_read_into_their_own_proposals()
     ]  # fmt: skip
 
 
+@pytest.mark.parametrize(("line", "condition"), [
+    ("We will close this case if no response is received", "if no response is received"),
+    ("Закроем обращение, если вы не ответите", "если вы не ответите"),
+    ("We will resolve the ticket because no reply was received", None),
+    ("We will close the case if no reply by Friday", None),
+])
+def test_only_a_complete_silence_clause_can_repair_a_firm_closure(line, condition):
+    quote = line.removesuffix(" by Friday")
+    raw = output(commitments=[{"owner": "company", "action": "close case", "quote": quote,
+                               "due": NO_DUE, "due_quote": None}])
+    t = Ticket()
+    event = MessagePosted(id="e1", ticket_id="T-1", seq=1, at=t.now, author=IVAN, text=line)
+    (proposal,) = Extractor(FakeModel(raw), CAL).extract(t.card, event).proposals
+    if condition:
+        assert proposal == MakeConditional(Party.COMPANY, "close case", line, condition)
+    else:
+        assert isinstance(proposal, MakeCommitment)
+
+
 def test_handles_shown_to_the_model_map_back_to_real_ids():
     raw = output(resolved=[{"id": "c1", "quote": "готово"}, {"id": "C9", "quote": "готово"}])
     proposals, _ = parse_output(raw, {"C1": "e1#0"})
@@ -165,6 +184,41 @@ def test_schema_is_strict_everywhere():
 
 
 # --------------------------------------------------------------- prompt ----
+
+
+def test_a_conditional_closure_gets_both_checks_only_on_the_current_turn():
+    t = Ticket()
+    t.say(IVAN, "We'll close tomorrow unless we hear back.")
+    previous = t.log[-1][0]
+    first, _ = build_messages(t.card, previous, CAL)
+    t.say(ANNA, "I still need help.")
+    second, _ = build_messages(t.card, t.log[-1][0], CAL, previous=previous)
+    assert first[0] == second[0]
+    for check in ("Check each clause", "administrative actions"):
+        assert check in first[1]["content"] and check not in second[1]["content"]
+
+
+def test_only_the_owing_side_gets_the_reminder_to_identify_a_delivered_answer():
+    t = Ticket()
+    text = "Проверю и сообщу результат."
+    t.say(IVAN, text, MakeCommitment(Party.COMPANY, "сообщить результат", text))
+    for author in (ANNA, IVAN):
+        t.say(author, "Баланс нулевой.")
+        messages, _ = build_messages(t.card, t.log[-1][0], CAL)
+        assert ("Quote the answer" in messages[1]["content"]) == (author == IVAN)
+
+
+@pytest.mark.parametrize(("line", "check"), [
+    ("Заменю кабель и проверю питание завтра.", True),
+    ("I'll check and replace the seal tomorrow.", True),
+    ("I'll check and you can call tomorrow.", False),
+    ("Check and reply. A driver arrives tomorrow.", False),
+])
+def test_a_trailing_day_prompts_a_scope_check_within_one_clause(line, check):
+    t = Ticket()
+    t.say(IVAN, line)
+    messages, _ = build_messages(t.card, t.log[-1][0], CAL)
+    assert ("scope of the final day" in messages[1]["content"]) == check
 
 
 def test_the_model_sees_the_card_and_one_message_never_the_transcript():
@@ -661,3 +715,29 @@ def test_compound_promise_keeps_independent_clauses_and_a_shared_deadline():
     assert [c.state for c in ticket.card.commitments] == [
         CommitmentState.CLAIMED, CommitmentState.OPEN
     ]
+
+
+@pytest.mark.parametrize(("extra", "due", "timing", "expect_firm"), [
+    ("", None, "", False),
+    (" We will send the layout.", None, "", True),
+    ("", "Thursday", "", True),
+    ("", None, " tomorrow", True),
+])
+def test_an_exact_conditional_copy_does_not_also_open_an_unqualified_promise(
+    extra, due, timing, expect_firm,
+):
+    clause = "We will send the layout" + timing
+    condition = "if the permit arrives"
+    offer = f"{clause} {condition}"
+    line = offer + "." + extra
+    firm = {"owner": "company", "action": "send layout", "quote": clause,
+            "due": NO_DUE, "due_quote": due}
+    raw = output(commitments=[firm], conditionals=[firm | {
+        "quote": offer, "condition": condition, "due_quote": None,
+    }])
+    t = Ticket()
+    event = MessagePosted(id="e1", ticket_id="T-1", seq=1, at=t.now, author=IVAN, text=line)
+    result = Extractor(FakeModel(raw), CAL).extract(t.card, event)
+    assert not result.malformed
+    assert any(isinstance(p, MakeCommitment) for p in result.proposals) == expect_firm
+    assert sum(isinstance(p, MakeConditional) for p in result.proposals) == 1

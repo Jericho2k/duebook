@@ -1,0 +1,41 @@
+set,arm,tickets,correct_tickets,breach_found,breach_missed,breach_extra,reviews_correct,reviews_missed,reviews_extra,final_correct,final_total,wrong_terminal_handoff,wrong_terminal_final,extra_breach_tickets,missed_breach_tickets
+blind-handoffs,frozen,150,135,116,0,18,52,18,2,204,225,0,0,D27 J01 J09 J10 J13 J17 J19 J24 J27 R06 R09 R24,
+blind-handoffs,0012,150,135,116,0,18,52,18,2,204,225,0,0,D27 J01 J09 J10 J13 J17 J19 J24 J27 R06 R09 R24,
+blind-handoffs,0013,150,142,116,0,6,64,6,2,216,225,0,0,D27 J27 R06 R09 R24,
+report-timing,frozen,16,14,16,0,4,12,4,0,28,32,0,0,T10 T15,
+report-timing,0012,16,14,16,0,4,12,4,0,28,32,0,0,T10 T15,
+report-timing,0013,16,15,16,0,2,14,2,0,30,32,0,0,T15,
+april-handoffs,frozen,48,43,20,0,1,9,0,3,55,59,0,0,S07,
+april-handoffs,0012,48,42,20,0,3,9,0,2,54,59,0,0,E05 L03 S07,
+april-handoffs,0013,48,42,20,0,3,9,0,2,54,59,0,0,E05 L03 S07,
+related-alerts,frozen,8,7,11,0,1,0,0,0,14,15,0,0,C01,
+related-alerts,0012,8,7,11,0,1,0,0,0,14,15,0,0,C01,
+related-alerts,0013,8,7,11,0,1,0,0,0,14,15,0,0,C01,
+delivery-denials,frozen,64,56,60,0,1,16,2,1,89,96,0,0,X08,
+delivery-denials,0012,64,56,60,0,1,16,2,1,89,96,0,0,X08,
+delivery-denials,0013,64,56,60,0,1,16,2,1,89,96,0,0,X08,
+delivery-controls,frozen,24,24,22,0,0,6,0,0,32,32,0,0,,
+delivery-controls,0012,24,24,22,0,0,6,0,0,32,32,0,0,,
+delivery-controls,0013,24,24,22,0,0,6,0,0,32,32,0,0,,
+support-evidence,frozen,20,20,13,0,0,0,0,0,17,17,0,0,,
+support-evidence,0012,20,20,13,0,0,0,0,0,17,17,0,0,,
+support-evidence,0013,20,20,13,0,0,0,0,0,17,17,0,0,,
+referenced-replies,frozen,14,11,8,0,3,0,0,0,11,14,0,0,I01 I08 I09,
+referenced-replies,0012,14,13,8,0,1,0,0,0,13,14,0,0,I09,
+referenced-replies,0013,14,13,8,0,1,0,0,0,13,14,0,0,I09,
+request-evidence,frozen,32,16,15,1,15,0,0,0,16,32,0,1,Q01 Q02 Q03 Q04 Q05 Q06 Q08 Q09 Q10 Q11 Q12 Q13 Q14 Q15 Q16,Q24
+request-evidence,0012,32,29,16,0,3,0,0,0,29,32,0,0,Q05 Q11 Q14,
+request-evidence,0013,32,29,16,0,2,0,0,0,30,32,0,0,Q05 Q15,
+subject-changes,frozen,24,12,11,1,11,0,0,1,12,24,0,0,U01 U04 U06 U07 U10 U12 U13 U15 U18 U22 U23,U09
+subject-changes,0012,24,20,12,0,4,0,0,0,20,24,0,0,U06 U12 U19 U23,
+subject-changes,0013,24,23,12,0,1,0,0,0,23,24,0,0,U23,
+answer-mix,frozen,16,12,9,1,3,2,0,1,16,20,0,0,MX05 MX08 MX14,MX09
+answer-mix,0012,16,14,9,1,1,2,0,1,18,20,0,0,MX08,MX09
+answer-mix,0013,16,15,10,0,1,2,0,0,19,20,0,0,MX08,
+answer-holdout,frozen,20,14,12,1,5,2,0,1,18,24,0,0,OH01 OH03 OH06 OH16 OH20,OH10
+answer-holdout,0012,20,18,12,1,1,2,0,1,22,24,0,0,OH20,OH10
+answer-holdout,0013,20,19,13,0,1,2,0,0,23,24,0,0,OH03,
+report-evidence,frozen,24,13,13,2,7,4,4,3,17,30,0,0,RE05 RE07 RE11 RE15 RE20 RE22,RE09 RE10
+report-evidence,0013,24,19,15,0,5,4,4,1,23,30,0,0,RE07 RE11 RE15 RE20,
+report-holdout,frozen,16,10,10,1,5,2,2,1,12,19,0,0,RH06 RH08 RH11 RH16,RH02
+report-holdout,0013,16,14,11,0,3,2,2,0,16,19,0,0,RH06 RH11,

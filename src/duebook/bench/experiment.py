@@ -95,6 +95,7 @@ from ..store.codec import decode_event, decode_proposals, serialized_fields
 from ..temporal import WorkCalendar
 from .baselines.answer import render_event
 from .baselines.full_context import moments
+from .decisions import DecisionReview, validate_inputs
 from .generate import SPLITS, Beat, CloseCase, SimTicket, Split
 from .meter import Ledger, Meter
 from .methods import EventMemory, Method, MethodRun, Recorded
@@ -131,9 +132,11 @@ METHODS = ("event_memory", "full_context", "rolling_summary", "mem0", "graphiti"
 #: or None for no verifier).
 EVENT_MEMORY = {"event_memory": ("off", DEFAULT_VERIFIER_REASONING),
                 "event_memory_reasoning": ("low", None)}  # fmt: skip
-#: The event memory's own proposals folded again under other rules: verdicts
-#: ignored, and the guards off as well.
+#: Isolate subject overlap and rival checks without disabling literal targets or vetoes.
 REFOLDS = {"event_memory_no_verifier": Guards(verifier=False),
+           "without_overlap": Guards(relevance=False),
+           "without_rivals": Guards(ambiguity=False),
+           "without_both": Guards(relevance=False, ambiguity=False),
            "event_memory_unguarded": UNGUARDED}  # fmt: skip
 
 
@@ -278,6 +281,16 @@ def run_all(
     subsets = subsets or {}
     jobs = [(m, t) for m in methods for t in tickets[: subsets.get(m.name, len(tickets))]]
     done = {(r.method, r.ticket_id): r for r in load_runs(journal) if not r.failure}
+    controls, seen = {}, set()
+    for method, ticket in jobs:
+        if isinstance(method, DecisionReview):
+            key = method.name, ticket.ticket_id
+            base = method.frozen[ticket.ticket_id]
+            if key in seen or base != controls.setdefault(ticket.ticket_id, base):
+                raise ValueError("duplicate or inconsistent decision comparison")
+            seen.add(key)
+            cached = (done[key],) if key in done else ()
+            validate_inputs(ticket, base, *cached)
     lock = threading.Lock()
 
     def one(job) -> MethodRun:

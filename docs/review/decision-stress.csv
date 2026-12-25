@@ -1,0 +1,71 @@
+set,scenario,tickets,true,miss,extra,claim,fulfilled,other,reviews,wrong,deadlines,expected_at,missed_at,missed_tickets
+blind-handoffs,product,150,116,0,18,18,0,0,54,0,165,116,0,
+blind-handoffs,baseline,150,116,0,6,6,0,0,66,0,165,116,0,
+blind-handoffs,one_wrong,150,116,0,6,6,0,0,66,0,165,116,0,
+blind-handoffs,both_wrong,150,14,102,0,0,0,0,50,123,165,116,102,N01 N02 N03 N04 N05 N06 N07 N08 N09 N10 N11 N12 N13 N14 N15 N16 N17 N18 N19 N20 N21 N22 N23 N24 N25 N26 N27 N28 N29 N30 R01 R04 R07 R10 R13 R16 R19 R22 R25 R28 D15 H01 H02 H03 H04 H05 H06 H07 H08 H09 H10 H11 H12 H13 H14 H15 H17 H19 H21 H22 H23 H24 H25 H26 H27 H28 H29 H30
+blind-handoffs,both_claim,150,14,102,0,0,0,0,174,0,165,116,102,N01 N02 N03 N04 N05 N06 N07 N08 N09 N10 N11 N12 N13 N14 N15 N16 N17 N18 N19 N20 N21 N22 N23 N24 N25 N26 N27 N28 N29 N30 R01 R04 R07 R10 R13 R16 R19 R22 R25 R28 D15 H01 H02 H03 H04 H05 H06 H07 H08 H09 H10 H11 H12 H13 H14 H15 H17 H19 H21 H22 H23 H24 H25 H26 H27 H28 H29 H30
+report-timing,product,16,16,0,4,4,0,0,12,0,16,16,0,
+report-timing,baseline,16,16,0,2,2,0,0,14,0,16,16,0,
+report-timing,one_wrong,16,16,0,2,2,0,0,14,0,16,16,0,
+report-timing,both_wrong,16,0,16,0,0,0,0,14,18,16,16,16,T01 T03 T06 T08 T09 T11 T14 T16
+report-timing,both_claim,16,0,16,0,0,0,0,32,0,16,16,16,T01 T03 T06 T08 T09 T11 T14 T16
+april-handoffs,product,48,20,0,1,0,0,1,12,0,53,20,0,
+april-handoffs,baseline,48,20,0,3,0,2,1,11,0,53,20,0,
+april-handoffs,one_wrong,48,20,0,3,0,2,1,11,0,53,20,0,
+april-handoffs,both_wrong,48,2,18,0,0,0,0,2,29,53,20,18,L02 L04 L07 L09 S02 S03 S04 S05 S06 S07 S08 S09 S10 P01 P03 P06 E04 E08
+april-handoffs,both_claim,48,2,18,0,0,0,0,32,0,53,20,18,L02 L04 L07 L09 S02 S03 S04 S05 S06 S07 S08 S09 S10 P01 P03 P06 E04 E08
+related-alerts,product,8,11,0,1,0,1,0,0,0,15,11,0,
+related-alerts,baseline,8,11,0,1,0,1,0,0,0,15,11,0,
+related-alerts,one_wrong,8,11,0,1,0,1,0,0,0,15,11,0,
+related-alerts,both_wrong,8,1,10,0,0,0,0,0,10,15,11,10,C01 C02 C03 C04 C05 C07 C08
+related-alerts,both_claim,8,1,10,0,0,0,0,11,0,15,11,10,C01 C02 C03 C04 C05 C07 C08
+delivery-denials,product,64,60,0,1,1,0,0,17,0,64,60,0,
+delivery-denials,baseline,64,60,0,1,1,0,0,17,0,64,60,0,
+delivery-denials,one_wrong,64,60,0,1,1,0,0,17,0,64,60,0,
+delivery-denials,both_wrong,64,14,46,0,0,0,0,6,57,64,60,46,W01 W02 W03 W04 W05 W06 W07 W08 W09 W10 W11 W12 W13 W14 W15 W16 X01 X02 X03 X04 X07 X08 X11 X12 X13 X14 Y02 Y06
+delivery-denials,both_claim,64,14,46,0,0,0,0,64,0,64,60,46,W01 W02 W03 W04 W05 W06 W07 W08 W09 W10 W11 W12 W13 W14 W15 W16 X01 X02 X03 X04 X07 X08 X11 X12 X13 X14 Y02 Y06
+delivery-controls,product,24,22,0,0,0,0,0,6,0,24,22,0,
+delivery-controls,baseline,24,22,0,0,0,0,0,6,0,24,22,0,
+delivery-controls,one_wrong,24,22,0,0,0,0,0,6,0,24,22,0,
+delivery-controls,both_wrong,24,8,14,0,0,0,0,0,20,24,22,14,V01 V02 V03 V04 V05 V06 V07 V08
+delivery-controls,both_claim,24,8,14,0,0,0,0,20,0,24,22,14,V01 V02 V03 V04 V05 V06 V07 V08
+support-evidence,product,20,13,0,0,0,0,0,0,0,13,13,0,
+support-evidence,baseline,20,13,0,0,0,0,0,0,0,13,13,0,
+support-evidence,one_wrong,20,13,0,0,0,0,0,0,0,13,13,0,
+support-evidence,both_wrong,20,0,13,0,0,0,0,0,15,13,13,13,R04 R05 R09 R10 R11 R12 R13 R16 R17 R18
+support-evidence,both_claim,20,0,13,0,0,0,0,13,0,13,13,13,R04 R05 R09 R10 R11 R12 R13 R16 R17 R18
+referenced-replies,product,14,8,0,3,0,3,0,0,0,14,8,0,
+referenced-replies,baseline,14,8,0,1,0,1,0,0,0,14,8,0,
+referenced-replies,one_wrong,14,8,0,1,0,1,0,0,0,14,8,0,
+referenced-replies,both_wrong,14,0,8,0,0,0,0,0,8,14,8,8,I05 I06 I07 I10 I11 I12 I13
+referenced-replies,both_claim,14,1,7,0,0,0,0,8,0,14,8,7,I05 I06 I07 I10 I11 I12 I13
+request-evidence,product,32,15,1,15,0,15,0,0,1,32,16,1,Q24
+request-evidence,baseline,32,16,0,2,0,2,0,0,0,32,16,0,
+request-evidence,one_wrong,32,16,0,2,0,2,0,0,0,32,16,0,
+request-evidence,both_wrong,32,0,16,0,0,0,0,0,16,32,16,16,Q17 Q18 Q19 Q20 Q21 Q22 Q23 Q24 Q25 Q26 Q27 Q28 Q29 Q30 Q31 Q32
+request-evidence,both_claim,32,0,16,0,0,0,0,18,0,32,16,16,Q17 Q18 Q19 Q20 Q21 Q22 Q23 Q24 Q25 Q26 Q27 Q28 Q29 Q30 Q31 Q32
+subject-changes,product,24,11,1,11,0,11,0,1,0,24,12,1,U09
+subject-changes,baseline,24,12,0,1,0,1,0,0,0,24,12,0,
+subject-changes,one_wrong,24,12,0,1,0,1,0,0,0,24,12,0,
+subject-changes,both_wrong,24,0,12,0,0,0,0,0,12,24,12,12,U02 U03 U05 U08 U09 U11 U14 U16 U17 U20 U21 U24
+subject-changes,both_claim,24,0,12,0,0,0,0,13,0,24,12,12,U02 U03 U05 U08 U09 U11 U14 U16 U17 U20 U21 U24
+answer-mix,product,16,9,1,3,0,3,0,3,0,20,10,1,MX09
+answer-mix,baseline,16,10,0,1,0,1,0,2,0,20,10,0,
+answer-mix,one_wrong,16,10,0,1,0,1,0,2,0,20,10,0,
+answer-mix,both_wrong,16,1,9,0,0,0,0,0,11,20,10,9,MX01 MX02 MX04 MX06 MX07 MX12 MX13 MX15
+answer-mix,both_claim,16,1,9,0,0,0,0,12,0,20,10,9,MX01 MX02 MX04 MX06 MX07 MX12 MX13 MX15
+answer-holdout,product,20,12,1,5,0,5,0,3,0,24,13,1,OH10
+answer-holdout,baseline,20,13,0,1,0,1,0,2,0,24,13,0,
+answer-holdout,one_wrong,20,13,0,1,0,1,0,2,0,24,13,0,
+answer-holdout,both_wrong,20,2,11,0,0,0,0,0,13,24,13,11,OH02 OH04 OH05 OH08 OH11 OH12 OH14 OH15 OH18 OH19
+answer-holdout,both_claim,20,2,11,0,0,0,0,14,0,24,13,11,OH02 OH04 OH05 OH08 OH11 OH12 OH14 OH15 OH18 OH19
+report-evidence,product,24,13,2,7,4,3,0,7,0,27,15,2,RE09 RE10
+report-evidence,baseline,24,15,0,5,4,1,0,5,0,27,15,0,
+report-evidence,one_wrong,24,15,0,5,4,1,0,5,0,27,15,0,
+report-evidence,both_wrong,24,2,13,0,0,0,0,2,20,27,15,13,RE02 RE04 RE08 RE17 RE18 RE19 RE20 RE21 RE23 RE24
+report-evidence,both_claim,24,2,13,0,0,0,0,23,0,27,15,13,RE02 RE04 RE08 RE17 RE18 RE19 RE20 RE21 RE23 RE24
+report-holdout,product,16,10,1,5,2,3,0,3,0,18,11,1,RH02
+report-holdout,baseline,16,11,0,3,2,1,0,2,0,18,11,0,
+report-holdout,one_wrong,16,11,0,3,2,1,0,2,0,18,11,0,
+report-holdout,both_wrong,16,2,9,0,0,0,0,0,13,18,11,9,RH07 RH09 RH10 RH12 RH13 RH14 RH15
+report-holdout,both_claim,16,2,9,0,0,0,0,14,0,18,11,9,RH07 RH09 RH10 RH12 RH13 RH14 RH15
