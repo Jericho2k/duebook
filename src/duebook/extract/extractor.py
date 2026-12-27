@@ -18,11 +18,11 @@ from typing import Protocol
 from ..card import Card
 from ..closing import denies
 from ..events import Event, MessagePosted, PromiseCheck
-from ..proposals import MakeCommitment, Proposal, Unreadable
+from ..proposals import MakeCommitment, MakeConditional, Proposal, Unreadable
 from ..reducer import Outcome, apply
 from ..slots import DEFAULT as DEFAULT_VOCABULARY
 from ..slots import Vocabulary
-from ..temporal import WorkCalendar
+from ..temporal import WorkCalendar, parse_due
 from .client import ChatClient, Completion, ModelCall, ModelError, call_kind, capture_calls
 from .cost import Usage
 from .prompt import Bound, build_messages
@@ -145,6 +145,37 @@ def mark_useful(calls: tuple[ModelCall, ...], before: Card, outcome: Outcome, ev
             call.useful = card != outcome.card
 
 
+_SILENCE = re.compile(
+    r"(?:we will (?:close|resolve) (?:this|the) (?:ticket|case) |"
+    r"(?:мы )?закроем (?:заявку|обращение)\s*,?\s*)"
+    r"(?P<condition>(?:if|in case) no (?:reply|response)(?: is)?(?: received)?"
+    r"(?: from (?:you|your side))?|если (?:вы не ответите|не будет ответа))[.!]?", re.I,
+)
+
+
+def _conditional_closure(p: Proposal, text: str) -> Proposal:
+    """Keep an explicit silence condition that the reader included in a firm quote."""
+    if (isinstance(p, MakeCommitment) and not p.due and not p.due_quote and not p.supersedes
+            and (match := _SILENCE.fullmatch(p.quote))
+            and re.search(re.escape(p.quote) + r"(?=\s*(?:$|[.!;,]))", text)):
+        return MakeConditional(p.owner, p.action, p.quote, match["condition"])
+    return p
+
+
+def _qualified_twice(p, proposals, text):
+    """The same exact offer was also copied without its trailing condition."""
+    if (not isinstance(p, MakeCommitment) or p.supersedes or p.restates or p.due
+            or p.due_quote or p.after_due_quote or not p.quote.strip()
+            or text.casefold().count(p.quote.casefold()) != 1):
+        return False
+    return any(isinstance(q, MakeConditional) and q.owner is p.owner and q.action == p.action
+               and not q.due and not q.due_quote and q.condition.strip()
+               and q.quote in text and q.quote == p.quote + " " + q.condition
+               and re.match(r"(?:if|unless|если)\b", q.condition, re.I)
+               and parse_due(p.quote) is None and parse_due(q.quote) is None
+               for q in proposals)
+
+
 _ARTICLE = r"(?:the|a|an|your|our|one)"
 _DELIVERY_PAIR = re.compile(
     r"\b(?P<verb>send|ship|post|email|forward|mail|upload|put up|deliver|dispatch|bring)\s+"
@@ -234,6 +265,8 @@ class Extractor:
         proposals, malformed = parse_output(completion.data, aliases)
         if event.public and not malformed:
             proposals = _deliverables(proposals, event.text)
+            proposals = [_conditional_closure(p, event.text) for p in proposals
+                         if not _qualified_twice(p, proposals, event.text)]
         return Extraction(tuple(proposals), tuple(malformed), completion.usage, completion.retried)
 
     def _complete(self, messages: list[dict[str, str]]) -> Completion:

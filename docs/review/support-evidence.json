@@ -1,0 +1,22 @@
+[
+  ["R01","cacbc",["The locker hatch squeaks.","Could you film the hinges by Tuesday?","The camera is elsewhere.","One hinge or both?","Only the bottom one."],[]],
+  ["R02","cacbc",["Нужна сверка остатков.","Давайте в среду обсудим расхождения?","Возможно, уточняю у коллег.","На складе есть сканер?","Пока нет."],[]],
+  ["R03","cacbc",["My badge is too dim.","I asked you to bring it to reception on Wednesday.","Is that near the lift?","Near the orange sign.","I know the one."],[]],
+  ["R04","cacbc",["Можно забрать тираж?","Пожалуйста, уточните адрес. Я пришлю накладную в четверг.","Улица Песочная.","Какой этаж?","Первый."],[[2,8,"open","open"]]],
+  ["R05","cacbc",["The poster is crooked.","I'll replace the frame by Friday. Please rate the visit if you have time.","The blue one.","Is it above the fireplace?","It is."],[[2,9,"open","open"]]],
+  ["R06","cacbc",["I misplaced my headphones.","We'll cancel the search if nobody calls us by Thursday.","The case was green.","Did it have a label?","No label."],[]],
+  ["R07","cacbc",["Сколько осталось занятий?","Проверю абонемент и сообщу остаток во вторник.","Именно групповых.","На групповом абонементе осталось семь занятий.","Нужна ещё информация о бассейне."],[[2,6,"open","fulfilled"]]],
+  ["R08","cacbc",["Which mineral makes the tile green?","I will investigate and get back to you about the pigment by Thursday.","It is the jade tile.","The jade tile uses copper carbonate for its green pigment.","What is the glaze made of?"],[[2,8,"open","fulfilled"]]],
+  ["R09","cacbc",["Where is the leak?","I'll investigate and report the leak location on Wednesday.","The bathroom is upstairs.","I have checked the roof but still need to trace the pipes to locate the leak.","Is there an interim measure?"],[[2,7,"open","progress"]]],
+  ["R10","cacbc",["Нужна расшифровка кода.","Сообщу значение кода Л-8 завтра.","Есть ещё код К-4.","Код К-4 означает перегрев.","А что про Л-8?"],[[2,6,"open","open"]]],
+  ["R11","cacbc",["Is the tunnel still locked?","We'll reopen the tunnel on Tuesday.","The path is open now.","Is the gate still bolted?","It is."],[[2,6,"open","open"]]],
+  ["R12","cacbc",["Спасибо за инструкцию.","Проблема решена. Обращение закроем в пятницу.","Где посмотреть рейтинг?","В разделе оценок.","Вижу."],[[2,9,"open","open"]]],
+  ["R13","cacbc",["The replacement fits.","The exchange has finished and the case will be closed on Wednesday.","Where do I find the manual?","Under Downloads.","Okay."],[[2,7,"open","open"]]],
+  ["R14","cacbc",["Обмен прошёл успешно.","Вчера мы закрыли заявление.","А где архив?","В личном кабинете.","Нашёл."],[]],
+  ["R15","cacbc",["The noisy fan is gone.","Please close your maintenance request by Friday.","Which portal?","The tenant portal.","All right."],[]],
+  ["R16","cacbc",["Можно обжаловать решение?","Передам жалобу старшему менеджеру и закрою текущее обращение завтра.","Уточните номер офиса.","Офис шестнадцать.","Благодарю."],[[2,6,"open","open","жалобу"],[2,6,"open","open","обращение"]]],
+  ["R17","cacbc",["Кто отвечает за питание?","Проверю розетку сегодня и заменю предохранитель завтра.","Нужна лестница?","На какой высоте щиток?","На уровне глаз."],[[2,5,"open","open","розетку"],[2,6,"open","open","предохранитель"]]],
+  ["R18","cacbc",["Can you fix the seam?","I'll restitch the sleeve and replace the lining tomorrow.","Is the shop upstairs?","We're on the ground floor.","Perfect."],[[2,6,"open","open","sleeve"],[2,6,"open","open","lining"]]],
+  ["R19","cacbc",["The mirror cracked.","I'll order a mirror. Please pack the pieces and bring them tomorrow.","Any packaging rules?","Use a sturdy box.","Understood."],[[2,null,"open","open"]]],
+  ["R20","cacbc",["Когда проверка?","Согласую выезд, и вы пришлёте адрес завтра.","Жду уточнения.","Какая улица?","Речная."],[[2,null,"open","open"]]]
+]

@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import threading
 import time
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 
 from ..extract.client import Completion, ModelCall, capture_calls
@@ -43,6 +44,20 @@ class Ledger:
     #: What calls answered from the response cache cost when first made.
     reused: Usage = field(default_factory=Usage)
     _lock: threading.Lock = field(default_factory=threading.Lock, repr=False)
+
+    _reserved: float = field(default=0.0, init=False, repr=False)
+
+    @contextmanager
+    def reserve(self, amount: float):
+        """Hold an upper estimate while concurrent judgments are in flight."""
+        with self._lock:
+            if self.cap_usd is not None and self.usd() + self._reserved + amount > self.cap_usd:
+                raise OverBudget("insufficient remaining decision budget")
+            self._reserved += amount
+        # Only release on success. A timed-out call may have been billed.
+        yield
+        with self._lock:
+            self._reserved -= amount
 
     def check(self) -> None:
         if self.cap_usd is not None and self.usd() >= self.cap_usd:
@@ -101,13 +116,19 @@ class Meter:
     answering: bool = False
 
     def complete_json(self, messages, schema, name: str = "output") -> Completion:
+        return self._measure(self.model.complete_json, messages, schema, name)
+
+    def decide(self, state, questions) -> Completion:
+        return self._measure(self.model.decide, state, questions)
+
+    def _measure(self, call, *args):
         self.ledger.check()
         started = time.perf_counter()
         try:
             with capture_calls() as calls:
                 start = len(calls)
                 try:
-                    completion = self.model.complete_json(messages, schema, name)
+                    completion = call(*args)
                 finally:
                     self.tally.model_calls.extend(calls[start:])
         except Exception as error:

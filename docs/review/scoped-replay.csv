@@ -1,0 +1,11 @@
+cohort,projection,tickets,deadline_pairs,expected_at,missed_at,hit,extra,miss,wrong,reviews,changes
+development,gemini_unique,476,509,343,0,343,8,0,0,132,0
+development,gemini_outcome,476,509,343,0,343,8,0,0,132,0
+development,gemini_repeat_only,476,509,343,0,343,8,0,0,132,0
+development,gemini_repeats,476,509,343,0,343,8,0,0,132,0
+development,review_only,476,509,343,0,343,8,0,0,132,0
+validation,gemini_unique,24,20,10,1,9,1,1,0,4,0
+validation,gemini_outcome,24,20,10,1,9,1,1,0,4,0
+validation,gemini_repeat_only,24,20,10,1,9,1,1,0,4,0
+validation,gemini_repeats,24,20,10,1,9,1,1,0,4,0
+validation,review_only,24,20,10,1,9,1,1,0,4,0

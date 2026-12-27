@@ -29,6 +29,7 @@ class Pricing:
 #: Snapshots for planning only — prices move. The charged cost a provider
 #: reports always takes precedence over anything computed from these.
 PRICES: dict[str, Pricing] = {
+    "google/gemini-decision-2": Pricing(0.10, 0),
     # List price. The hosts that honour strict structured output charge more;
     # a measured run came to about $0.0002 per ticket message.
     "z-ai/glm-5.3-flash": Pricing(0.04, 0.078, 0.03),

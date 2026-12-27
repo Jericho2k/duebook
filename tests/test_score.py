@@ -465,3 +465,53 @@ def test_a_dropped_promise_and_a_false_close_no_checkpoint_shows_are_counted():
     found = stability(t, changed)
     assert (found.promise_drops, found.promise_returns, found.reopened) == (1, 1, 1)
     assert (found.false_closes, found.false_close_stretches_between) == (1, 1)
+
+
+def _registrations(state_a="fulfilled", state_b="open"):
+    from duebook.bench.decisions import april_ticket
+
+    return april_ticket(["pair", "cabc", ["Register both.", "I'll register Ann and Anna.",
+                                        "Ann is registered.", "Thanks."],
+                         [[2, 8, "open", state_a, "Ann"], [2, 8, "open", state_b, "Anna"]]])
+
+
+def test_swapping_either_order_cannot_trade_the_breach_for_a_wrong_closure():
+    t = _registrations()
+    a, b = t.gold.commitments
+    p = Promise(Side.COMPANY, 2, "register", a.due_at, source_quote="Ann")
+    q = replace(p, source_quote="Anna", status=PromiseStatus.FULFILLED)
+    for gold in ((a, b), (b, a)):
+        for found in ((p, q), (q, p)):
+            ticket = replace(t, gold=replace(t.gold, commitments=gold))
+            score = score_snapshot(ticket, Snapshot(checkpoints(t)[-1], found))
+            assert score.alerts == Counts(0, 1, 1)
+            assert score.destructive_false_closes == 1
+
+
+def test_a_bundle_or_duplicate_is_visible_without_individual_credit():
+    t = _registrations()
+    p = Promise(Side.COMPANY, 2, "register", t.gold.commitments[0].due_at, source_quote="Anna")
+    for found in ((replace(p, source_quote="Ann and Anna"),), (p, replace(p))):
+        score = score_snapshot(t, Snapshot(checkpoints(t)[-1], found))
+        assert score.alerts == Counts(0, len(found), 1)
+        assert score.unassigned_alerts == len(found) and score.unassigned_breaches == 1
+
+
+def test_claim_checks_count_actions_even_when_their_deadlines_coincide():
+    t = _registrations("claimed", "claimed")
+    found = tuple(Promise(Side.COMPANY, g.seq, "register", g.due_at, PromiseStatus.CLAIMED,
+                          claim_check_at=g.due_at, source_quote=g.action)
+                  for g in t.gold.commitments)
+    assert score_snapshot(t, Snapshot(checkpoints(t)[-1], found)).required_reviews == Counts(2)
+
+
+def test_shared_openings_require_distinct_markers_from_the_original_message():
+    import pytest
+
+    from duebook.bench.decisions import april_ticket
+
+    first = [2, 8, "open", "fulfilled", "red"]
+    for marker in ([], ["missing"], ["red"], ["red hat"]):
+        with pytest.raises(ValueError, match="source span"):
+            april_ticket(["pair", "cabc", ["Both?", "A red hat and a blue hat.", "Ok.", "Fine."],
+                          [first, [2, 8, "open", "open", *marker]]])

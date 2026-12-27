@@ -1,0 +1,18 @@
+[
+["MX01","cacabb",["How steep is the orchard path?","By Tuesday I'll give you the gradient for the orchard path.","And the length of the rope bridge?","I'll get you the span of the rope bridge Wednesday.","The rope bridge spans ninety metres.","Our crew starts at dawn."],[[2,6,"open","open"],[4,7,"open","fulfilled"]]],
+["MX02","cacacb",["На какой глубине проложена труба?","Глубину трубы назову в четверг.","Какой диаметр у колодца?","Диаметр колодца сообщу в пятницу.","Мерили оба объекта?","Полтора метра."],[[2,8,"open","open"],[4,9,"open","open"]]],
+["MX03","cacabb",["Is the downstairs press available?","I'll confirm availability of the downstairs press on Tuesday.","Please revoke my visitor badge too.","I'll deactivate the visitor badge Thursday.","The visitor badge was deactivated.","The downstairs press is free after lunch."],[[2,6,"open","fulfilled"],[4,8,"open","claimed"]]],
+["MX04","cacabc",["По какой цене вы берёте лён?","Завтра сообщу закупочную цену льна.","И когда уедет партия джута?","Дату отправки джута выясню в среду и напишу.","Закупочная цена льна составляет сорок рублей за кило.","Про джут пока тихо?"],[[2,6,"open","fulfilled"],[4,7,"open","open"]]],
+["MX05","cacb",["Which bench is reserved for the quartet?","I'll pin down the bench number by Thursday.","The violist uses crutches.","Number eleven, next to the ramp."],[[2,8,"open","fulfilled"]]],
+["MX06","cacb",["Какова вместимость бордового зала?","В среду напишу, сколько вмещает бордовый зал.","А если взять бирюзовый?","В нём помещаются семьдесят гостей."],[[2,7,"open","open"]]],
+["MX07","cacb",["Was specimen RT-912 viable?","I'll provide the viability result for RT-912 tomorrow.","We also sent ST-912.","ST-912 passed the viability test."],[[2,6,"open","open"]]],
+["MX08","cacb",["Нужна точная высота порога.","В пятницу передам высоту порога.","Замер нужен со стороны двора.","Снаружи ровно девять сантиметров."],[[2,9,"open","fulfilled"]]],
+["MX09","cacbc",["Can you move my locker to the south wing?","I'll transfer your locker to the south wing on Wednesday.","Keeping the same key would be ideal.","Your locker was transferred to the south wing.","The locker is still in the north wing. Nothing was moved."],[[2,7,"open","disputed"]]],
+["MX10","cacb",["Переоформите абонемент на сестру.","Во вторник переоформим абонемент на вашу сестру.","Срок не меняйте.","Абонемент переоформлен на вашу сестру."],[[2,6,"open","claimed"]]],
+["MX11","cacb",["Could you put a link to the rehearsal recording here?","I'll share the rehearsal link in this chat by Friday.","We lost the first take.","The rehearsal is at https://audio.invalid/reel/kite."],[[2,9,"open","fulfilled"]]],
+["MX12","cacb",["Напишите здесь номер акта по лебёдке.","В четверг укажу здесь номер акта по лебёдке.","Доступа к почте сейчас нет.","Номер акта по лебёдке отправлен бухгалтеру."],[[2,8,"open","open"]]],
+["MX13","cacb",["How wide is the folded awning?","I'll post the folded width of the awning Wednesday.","The open width would be handy too.","The awning measures three metres when extended."],[[2,7,"open","open"]]],
+["MX14","cacb",["Реально пройти экскурсию с коляской?","Завтра дам ответ насчёт коляски.","Мы едем с младенцем.","Нет, на маршруте четыре узких лестницы."],[[2,6,"open","fulfilled"]]],
+["MX15","cacb",["Can the choir use the courtyard during exams?","I will check and reply by Friday.","We could rehearse quietly.","Would you need the courtyard every afternoon?"],[[2,9,"open","open"]]],
+["MX16","cacb",["В какой день откроется каток у вокзала?","К четвергу назову день открытия катка у вокзала.","На окраине тоже строят один.","У вокзала откроют в воскресенье."],[[2,8,"open","fulfilled"]]]
+]

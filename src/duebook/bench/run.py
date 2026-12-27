@@ -194,6 +194,7 @@ def fold(
     reconcile: bool = False,
     recorded_checks: Sequence[tuple[PromiseCheck, tuple[Proposal, ...]]] = (),
     frames: list | None = None,
+    reduce_event=apply,
 ) -> Folded:
     """Read a ticket event by event, keeping the card at each of ``stops``."""
     wanted = set(stops)
@@ -251,7 +252,8 @@ def fold(
         else:
             read.append(extraction.proposals)
             pending.extendleft(reversed(archived[event.seq]))
-        outcome = apply(card, event, extraction.proposals, cal, guards=guards, previous=previous)
+        outcome = reduce_event(card, event, extraction.proposals, cal,
+                               guards=guards, previous=previous)
         mark_useful(extraction.model_calls, card, outcome, event, extraction.proposals,
                     cal, guards=guards, previous=previous)
         remember_turn(turns, event)

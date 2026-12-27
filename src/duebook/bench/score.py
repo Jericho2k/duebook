@@ -7,7 +7,7 @@ checkpoints — each handoff and the end — and is judged by this code alone.
 
 * *Commitments* — precision, recall and F1 of the promises found against the
   ones planted so far. A promise is identified by the message it was made in
-  and the side that owes it; the wording of the action is not compared.
+  and the side that owes it. Shared openings also require a unique action.
 * *Deadlines* — of the promises found, the share whose deadline is the planted
   instant (within a minute, so "23:59" and "23:59:59" agree), or correctly
   absent. An hour off is wrong: an alert would fire at the wrong time.
@@ -95,7 +95,8 @@ Counts add up across checkpoints and tickets, so a result is a micro-average.
 
 from __future__ import annotations
 
-from collections import Counter
+import re
+from collections import Counter, defaultdict
 from collections.abc import Sequence
 from dataclasses import dataclass, field, fields
 from datetime import timedelta
@@ -166,6 +167,10 @@ class Score:
     claims_while_owed: int = 0
     required_reviews: Counts = field(default_factory=Counts)
     alerts: Counts = field(default_factory=Counts)
+    # Subsets of strict errors. An unresolved bundle gets no individual credit.
+    unassigned_alerts: int = 0
+    unassigned_breaches: int = 0
+    unassigned_terminal: int = 0
     #: Found promises the method closed rightly, closed while still owed,
     #: closed on the wrong message, and left open although closed.
     closes_right: int = 0
@@ -312,6 +317,8 @@ def score_snapshot(ticket: SimTicket, snap: Snapshot) -> Score:
     matched = {id(f): g for g, f in pairs}
     true_alerts = sum(1 for f in alerted if id(f) in matched and _breached(matched[id(f)], cp))
     breached = sum(1 for g in planted if _breached(g, cp))
+    unmatched = {(g.seq, g.owner.side) for g in missed} & {(f.seq, f.side) for f in spurious}
+    unresolved = [f for f in spurious if (f.seq, f.side) in unmatched]
 
     judged, stale, contested, unjudged = _freshness(ticket, snap)
     changes_right, changes_judged = _changes(ticket, snap)
@@ -319,6 +326,11 @@ def score_snapshot(ticket: SimTicket, snap: Snapshot) -> Score:
 
     return Score(
         commitments=Counts(len(pairs), len(spurious), len(missed)),
+        unassigned_alerts=sum(alerted_at(f, cp) for f in unresolved),
+        unassigned_breaches=sum(_breached(g, cp) for g in missed
+                                if (g.seq, g.owner.side) in unmatched),
+        unassigned_terminal=sum(f.status not in (PromiseStatus.OPEN, PromiseStatus.CLAIMED)
+                                for f in unresolved),
         deadlines_right=deadlines,
         deadlines_judged=len(pairs),
         statuses_right=statuses,
@@ -379,23 +391,37 @@ def _offers(ticket: SimTicket, snap: Snapshot) -> dict:
 def match(
     gold: Sequence[GoldCommitment], found: Sequence[Promise]
 ) -> tuple[list[tuple[GoldCommitment, Promise]], list[Promise], list[GoldCommitment]]:
-    """Pair planted promises with found ones: same message, same side, one to one.
-
-    When one message holds several promises of one side, a found promise with
-    the right deadline is preferred, so that a correct reading is not paired
-    with the wrong label and counted as an error.
-    """
-    remaining = list(found)
-    pairs, missed = [], []
+    """Only mutually unique matches count. Dates and outcomes are being tested."""
+    expected, observed = defaultdict(list), defaultdict(list)
     for g in gold:
-        candidates = [f for f in remaining if f.seq == g.seq and f.side is g.owner.side]
-        if not candidates:
-            missed.append(g)
+        expected[g.seq, g.owner.side].append(g)
+    for f in found:
+        observed[f.seq, f.side].append(f)
+    pairs = []
+    for anchor, labels in expected.items():
+        predictions = observed[anchor]
+        if len(labels) == len(predictions) == 1:
+            pairs.append((labels[0], predictions[0]))
             continue
-        best = next((f for f in candidates if same_deadline(g.due_at, f.due_at)), candidates[0])
-        remaining.remove(best)
-        pairs.append((g, best))
-    return pairs, remaining, missed
+        links = [(g, f) for g in labels for f in predictions if identifies(g.action, f)]
+        left = Counter(id(g) for g, _ in links)
+        right = Counter(id(f) for _, f in links)
+        pairs.extend((g, f) for g, f in links if left[id(g)] == right[id(f)] == 1)
+    used = {id(f) for _, f in pairs}
+    seen = {id(g) for g, _ in pairs}
+    return pairs, [f for f in found if id(f) not in used], [g for g in gold if id(g) not in seen]
+
+
+def identifies(action: str, promise: Promise) -> bool:
+    if not promise.source_quote:
+        return bool(action) and action == promise.action
+    return action_span(promise.source_quote, action) is not None
+
+
+def action_span(text: str, action: str) -> tuple[int, int] | None:
+    # Gold markers are verbatim spans. Do not match Ann inside Anna.
+    hits = list(re.finditer(r"(?<!\w)" + re.escape(action) + r"(?!\w)", text))
+    return hits[0].span() if action.strip() and len(hits) == 1 else None
 
 
 def same_deadline(a, b) -> bool:
@@ -429,11 +455,11 @@ def _expected(g: GoldCommitment, cp: Checkpoint) -> PromiseStatus:
 
 def _required_reviews(planted, pairs, promises, cp: Checkpoint) -> Counts:
     """Compare visible evidence with policy separately from the hidden outcome."""
-    due = {g.seq for g in planted if g.report_only and g.closed(cp.seq)
+    due = {id(g) for g in planted if g.report_only and g.closed(cp.seq)
            and g.due_at is not None and g.due_at <= cp.at}
     raised = {id(f) for f in promises if f.status is PromiseStatus.CLAIMED
               and f.claim_check_at is not None and f.claim_check_at <= cp.at}
-    right = sum(g.seq in due and id(f) in raised for g, f in pairs)
+    right = sum(id(g) in due and id(f) in raised for g, f in pairs)
     return Counts(right, len(raised) - right, len(due) - right)
 
 
@@ -484,7 +510,9 @@ def _close_cases(
     ticket: SimTicket, pairs: Sequence[tuple[GoldCommitment, Promise]], cp: Checkpoint
 ) -> dict[str, Counts]:
     out: dict[str, Counts] = {}
-    found = {g.seq: p for g, p in pairs}
+    # These cases name a target by message only.
+    multiplicity = Counter(g.seq for g in ticket.gold.commitments)
+    found = {g.seq: p for g, p in pairs if multiplicity[g.seq] == 1}
     for case in ticket.gold.close_cases:
         if case.seq > cp.seq:
             continue
@@ -643,7 +671,8 @@ def attribute(
     out = {}
     for g, f in pairs:
         wrong = _state(f.status) != _gold_state(g, cp) or alerted_at(f, cp) != _breached(g, cp)
-        out[g.seq] = Stage.MISHANDLED_LATER if wrong else Stage.RIGHT
+        if wrong or g.seq not in out:
+            out[g.seq] = Stage.MISHANDLED_LATER if wrong else Stage.RIGHT
     for g in missed:
         if proposed is None:
             out[g.seq] = Stage.MISSING
@@ -821,13 +850,19 @@ class _Answer:
     @classmethod
     def of(cls, ticket: SimTicket, snap: Snapshot) -> _Answer:
         cp, gold = snap.checkpoint, ticket.gold
-        promises = {(f.side, f.seq): f for f in snap.promises}
+        shared = Counter((g.owner.side, g.seq) for g in gold.commitments)
+
+        def key(f):
+            anchor = (f.side, f.seq)
+            return (*anchor, f.source_quote or f.action) if shared[anchor] > 1 else anchor
+
+        promises = {key(f): f for f in snap.promises}
         pairs, spurious, _ = match([c for c in gold.commitments if c.seq <= cp.seq],
                                    _unconditional(snap))  # fmt: skip
-        closed = {(f.side, f.seq) for g, f in pairs
+        closed = {key(f) for g, f in pairs
                   if f.status is not PromiseStatus.OPEN and not g.closed(cp.seq)}  # fmt: skip
-        alerts = {(f.side, f.seq) for g, f in pairs if alerted_at(f, cp) and not _breached(g, cp)}
-        alerts |= {(f.side, f.seq) for f in spurious if alerted_at(f, cp)}
+        alerts = {key(f) for g, f in pairs if alerted_at(f, cp) and not _breached(g, cp)}
+        alerts |= {key(f) for f in spurious if alerted_at(f, cp)}
         facts = {(g.slot, g.value) for item in snap.facts
                  for g in presented(ticket, item.text, cp.seq).values()}  # fmt: skip
         current = {(g.slot, g.value) for g in gold.facts
