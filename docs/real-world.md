@@ -443,3 +443,47 @@ Shared words can occur in unrelated clauses or denials. Paraphrases and
 masked identifiers can lose useful evidence. Evaluate against separately
 reviewed promise IDs, first turns and citations as well as the draft labels.
 Keep the two scores separate. A held proposal is a review candidate.
+
+### Semantic review of guarded Gemini closures
+
+Use the same masked bundle, scoped answers and paired judgments throughout.
+Keep the original files immutable. A new scope run changes the questions sent
+to Gemini and cannot be substituted into an existing comparison.
+
+```sh
+python -m duebook.bench.experiment real estimate BUNDLE --semantic SCOPED PAIRED
+python -m duebook.bench.experiment real run BUNDLE --labels LABELS \
+  --shadow-of SCOPED --paired-run PAIRED --approval APPROVAL --max-usd CAP --out RESULT
+python -m duebook.bench.experiment real report BUNDLE --labels LABELS \
+  --shadow-of SCOPED --paired-run PAIRED --run RESULT --out REPORT
+```
+
+For the separately cleared run use `shadow_rule` set to `semantic`, the estimate
+above, `shadow_of` set to the SHA-256 of SCOPED, and `paired_sha256` set to
+the SHA-256 of PAIRED along with the usual bundle and label bindings.
+This reuses the stored Gemini decisions. Only the second opinion needs
+inference. The report contains masked source text. Keep it local.
+
+The baseline is the first fulfillment proposed by guarded Gemini. Earlier
+public turns, the exact promise and the cited reply go to the verifier.
+When the opening has a verified link to a customer request, its text is
+also highlighted. No later reply, judgment, draft annotation or text
+filter result is supplied. Permission, intention, progress, reported work,
+direct delivery and recipient confirmation are separate evidence types.
+A second field assesses whether the reply meets this specific obligation.
+For example, reporting a repair can deliver a promised update. External
+work itself still needs confirmation. A model vote cannot turn permission
+or an intention into proof.
+
+The queue preserves both kinds of disagreement with source positions
+and wording. Each entry appears once even when both checks disagree.
+The filter rows measure the cost of hypothetical holds at the first
+decision only. No verifier changes a card, deadline or alert. Review
+uncertain references separately. No rate here measures promises that
+guarded Gemini missed.
+
+Scope classification now specifies an empty quote for the whole action.
+An invalid structured answer gets one format reminder using the same
+opening prefix. The same span and trigger checks apply twice. An invalid
+retry stays invalid. Transport failures remain visible. Check output
+validity separately from the accuracy of classifications and splits.

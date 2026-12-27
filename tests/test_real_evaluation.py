@@ -1788,3 +1788,73 @@ def test_short_confirmation_inherits_only_the_preceding_public_question():
         prompt = replace(agent, seq=4, public=not private, text="Please confirm it is resolved.")
         edited = replace(ticket, events=(first, opening, handoff, prompt, proof))
         assert decisions._aligned(edited, c, {"result": "external"}, proof) == (not private)
+
+
+@pytest.mark.parametrize("repaired", [True, False])
+def test_scope_retries_invalid_span_once_without_weakening_validation(repaired):
+    from duebook.bench.evidence import _scope
+
+    calls = []
+
+    class Reader:
+        def complete_json(self, messages, schema, name):
+            calls.append(messages)
+            quote = "" if repaired and len(calls) == 2 else "lamp"
+            return Completion({"actions": [dict(result="artifact", timing="", quote=quote)]},
+                              real.Usage(calls=1))
+
+    promise = "I will send a lamp and shade."
+    scope = _scope(Reader(), dict(promise=promise, opening=promise, earlier=[]))
+    assert len(calls) == 2 and calls[0][1] == calls[1][1] and calls[0][0] != calls[1][0]
+    assert scope.get("quote") == (promise if repaired else None)
+    assert scope["result"] == ("artifact" if repaired else "invalid")
+
+
+@pytest.mark.parametrize("kind,effect,expected", [
+    ("external", "authorization", False), ("update", "intention", False),
+    ("external", "progress", False), ("external", "reported", False),
+    ("external", "confirmed", True), ("notification", "reported", True),
+    ("update", "progress", True), ("finding", "delivered", True),
+])
+def test_evidence_type_limits_even_an_affirmative_vote(kind, effect, expected):
+    assert real._semantic_support(kind, effect, "yes") is expected
+    assert not real._semantic_support(kind, effect, "unclear")
+
+
+def test_semantic_review_retains_text_disagreements_and_validates_the_pair(tmp_path, monkeypatch):
+    bundle, labels, path, source, pair, out, approval = _frozen_comparison(tmp_path)
+    indexed = reviewed(bundle, labels, "abc")
+    inputs, estimate = real.semantic_plan(bundle, source, read(pair))
+    assert estimate["calls"] == 1
+    (_, messages, schema, _), = next(iter(inputs.values()))
+    data = json.loads(messages[1]["content"])
+    assert data["candidate"][0] == 5 and data["opening"] == 2
+    assert [t[0] for t in data["history"]] == [1, 2, 4]
+    assert "confirmed" not in schema["properties"]["effect"]["enum"]
+    assert "mendeley:" not in str(messages)
+    monkeypatch.setenv("DUEBOOK_OPENROUTER_API_KEY", "fake")
+    approval.update(shadow_rule="semantic", estimate=estimate)
+    calls = []
+
+    def respond(url, *, json, **kwargs):
+        calls.append(json)
+        assert json["messages"] == messages
+        content = '{"effect":"delivered","fulfills":"yes"}'
+        return httpx.Response(200, json={"choices": [{"message": {"content": content}}],
+                                        "usage": {"cost": .0001, "prompt_tokens": 10}})
+
+    monkeypatch.setattr(httpx, "post", respond)
+    with pytest.raises(ValueError, match="unapproved paired"):
+        real.live(bundle, path, "abc", approval, .1, out, source, pair)
+    assert not calls
+    approval["paired_sha256"] = digest(pair)
+    real.live(bundle, path, "abc", approval, .1, out, source, pair)
+    assert len(calls) == 1
+    record = read(out)
+    report = real.report(bundle, indexed, record, source, paired_run=pair)
+    assert "| Guarded Gemini | 1 |" in report and "| Semantic check | 1 |" in report
+    assert "| Text filter | 0 |" in report and "Evidence #5" in report
+    answer = next(iter(record["runs"][0]["detail"]["answers"].values()))
+    answer["effect"] = "confirmed"
+    with pytest.raises(ValueError, match="invalid arrival vote"):
+        real.report(bundle, indexed, record, source, paired_run=pair)
