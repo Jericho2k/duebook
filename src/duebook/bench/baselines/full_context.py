@@ -373,7 +373,7 @@ class ArrivalReview:
                     cost = response.usage.reported_usd
                     if cost is None or not math.isfinite(cost) or cost < 0:
                         raise ValueError("unusable charge")
-                    answers[digest] = (response.data if "fulfills" in schema["properties"]
+                    answers[digest] = (response.data if len(schema["properties"]) > 1
                                        else response.data["effect"])
         except Exception as error:
             failure = type(error).__name__

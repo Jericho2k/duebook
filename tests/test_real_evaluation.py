@@ -1858,3 +1858,53 @@ def test_semantic_review_retains_text_disagreements_and_validates_the_pair(tmp_p
     answer["effect"] = "confirmed"
     with pytest.raises(ValueError, match="invalid arrival vote"):
         real.report(bundle, indexed, record, source, paired_run=pair)
+
+
+def test_recheck_requires_frozen_votes_and_cites_only_candidate_sentences(tmp_path, monkeypatch):
+    bundle, labels, path, source, pair, out, approval = _frozen_comparison(tmp_path)
+    monkeypatch.setenv("DUEBOOK_OPENROUTER_API_KEY", "fake")
+    approval.update(shadow_rule="semantic", paired_sha256=digest(pair),
+                    estimate=real.semantic_plan(bundle, source, read(pair))[1])
+    responses = iter(['{"effect":"progress","fulfills":"no"}',
+                      '{"obligation":"update","effect":"news","sentence":"S1"}'])
+
+    def respond(url, **kwargs):
+        return httpx.Response(200, json={"choices": [{"message": {"content": next(responses)}}],
+                                        "usage": {"cost": .0001, "prompt_tokens": 10}})
+
+    monkeypatch.setattr(httpx, "post", respond)
+    real.live(bundle, path, "abc", approval, .1, out, source, pair)
+    inputs, estimate = real.recheck_plan(bundle, source, pair, read(out))
+    (_, messages, schema, _), = next(iter(inputs.values()))
+    candidate = json.loads(messages[1]["content"])["candidate"]
+    assert schema["properties"]["sentence"]["enum"] == ["none", *candidate[2]]
+    assert "fulfills" not in messages[1]["content"]
+    target = tmp_path / "recheck.json"
+    approval.update(shadow_rule="recheck", estimate=estimate)
+    with pytest.raises(ValueError, match="unapproved semantic"):
+        real.live(bundle, path, "abc", approval, .1, target, source, pair, out)
+    approval["semantic_sha256"] = digest(out)
+    real.live(bundle, path, "abc", approval, .1, target, source, pair, out)
+    record = read(target)
+    indexed = reviewed(bundle, labels, "abc")
+    report = real.report(bundle, indexed, record, source, paired_run=pair, semantic_run=out)
+    assert "| Typed recheck |" in report and "update news S1" in report
+    next(iter(record["runs"][0]["detail"]["answers"].values()))["sentence"] = "S999"
+    with pytest.raises(ValueError, match="invalid arrival vote"):
+        real.report(bundle, indexed, record, source, paired_run=pair, semantic_run=out)
+
+
+@pytest.mark.parametrize("kind,owner,prior,obligation,effect,citation,accept", [
+    ("update", True, "progress", "update", "news", "S1", True),
+    ("update", True, "progress", "update", "news", "none", False),
+    ("update", True, "unrelated", "update", "news", "S1", False),
+    ("notification", True, "reported", "notice", "trigger", "S1", False),
+    ("external", True, "reported", "work", "receipt", "S1", False),
+    ("external", False, "confirmed", "work", "receipt", "S1", True),
+])
+def test_recheck_requires_evidence_for_owed_action(kind, owner, prior, obligation, effect,
+                                                   citation, accept):
+    data = dict(kind=kind, owner="agent", candidate=[5, "agent" if owner else "customer"])
+    answer = dict(effect=prior, fulfills="yes" if kind == "external" else "no")
+    vote = dict(obligation=obligation, effect=effect, sentence=citation)
+    assert dict(real._review_policies(data, True, answer, vote))["Typed recheck"] is accept

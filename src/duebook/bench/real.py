@@ -40,6 +40,7 @@ from .decisions import (
     acceptance_replay,
     decision_client,
     opening_positions,
+    recheck_input,
     semantic_inputs,
     split_evidence,
     validate_inputs,
@@ -66,7 +67,7 @@ from .score import Counts
 
 ROUTE = "OpenRouter / DeepInfra FP8 / " + DEFAULT_MODEL
 PAIRED_ROUTE = ROUTE + " + Google Vertex global / " + DECISION_MODEL
-SHADOW = {"arrival": ArrivalReview, "semantic": ArrivalReview,
+SHADOW = {"arrival": ArrivalReview, "semantic": ArrivalReview, "recheck": ArrivalReview,
           "paired": DecisionReview, "ledger": FullContext, "criteria": KnownPromises,
           "0011": EvidenceReview, "0012": AnswerReview,
           "0013": AnswerReview, "context": AnswerReview, "openings": AnswerReview,
@@ -187,6 +188,23 @@ def semantic_plan(bundle, baseline, paired):
     return inputs, _effect_estimate(inputs)
 
 
+def recheck_plan(bundle, baseline, paired_run, prior):
+    inputs, effects, control, arms = _semantic_source(bundle, prior, baseline, paired_run)
+    for case in bundle["cases"]:
+        key = case["id"]
+        matches = {(cid, first, p.closed_seq) for arm, cid, first, p, _ in
+                   acceptance_replay(to_ticket(case), control[key], arms[key, "gemini"])
+                   if arm == "targeted match" and p.status == "fulfilled"}
+        flagged = []
+        for row, (cid, first, proof, vote) in zip(inputs[key], effects[key], strict=True):
+            kind = control[key].detail["kinds"].get(cid, {}).get("result")
+            if ((cid, first, proof) not in matches
+                    or not _semantic_support(kind, vote["effect"], vote["fulfills"])):
+                flagged.append(recheck_input(row))
+        inputs[key] = flagged
+    return inputs, _effect_estimate(inputs)
+
+
 def _effect_estimate(inputs):
     hashes = []
     size = calls = 0
@@ -287,11 +305,15 @@ def private_method(ledger):
     return method
 
 
-def live(bundle, labels_path, bundle_sha, approval, max_usd, out, baseline=None, paired_run=None):
+def live(bundle, labels_path, bundle_sha, approval, max_usd, out, baseline=None, paired_run=None,
+         semantic_run=None):
     projection = estimate(bundle)
     labels, labels_sha = read_frozen(labels_path)
     arrival = approval.get("shadow_rule") == "arrival"
-    semantic = approval.get("shadow_rule") == "semantic"
+    recheck = approval.get("shadow_rule") == "recheck"
+    if bool(semantic_run) != recheck:
+        raise ValueError("--semantic-run required exclusively for recheck")
+    semantic = recheck or approval.get("shadow_rule") == "semantic"
     paired = approval.get("shadow_rule") == "paired"
     simple = approval.get("shadow_rule") == "ledger"
     criteria = approval.get("shadow_rule") == "criteria"
@@ -306,7 +328,13 @@ def live(bundle, labels_path, bundle_sha, approval, max_usd, out, baseline=None,
         if not baseline or not paired_run:
             raise ValueError("semantic needs frozen scoped and paired runs")
         judgments, digest = read_frozen(paired_run)
-        inputs, projection = semantic_plan(bundle, baseline, judgments)
+        if recheck:
+            prior, prior_sha = read_frozen(semantic_run)
+            if approval.get("semantic_sha256") != prior_sha:
+                raise ValueError("unapproved semantic comparison")
+            inputs, projection = recheck_plan(bundle, baseline, paired_run, prior)
+        else:
+            inputs, projection = semantic_plan(bundle, baseline, judgments)
     if arrival:
         if not baseline:
             raise ValueError("provide frozen criteria")
@@ -344,6 +372,8 @@ def live(bundle, labels_path, bundle_sha, approval, max_usd, out, baseline=None,
         if not semantic:
             _paired_report(bundle, indexed, judgments, baseline, None)
         metadata["paired_sha256"] = digest
+        if recheck:
+            metadata["semantic_sha256"] = prior_sha
     if not os.environ.get("DUEBOOK_OPENROUTER_API_KEY"):
         raise ValueError("live evaluation requires DUEBOOK_OPENROUTER_API_KEY")
     journal = out.with_suffix(".journal.jsonl")
@@ -911,7 +941,7 @@ def _checked_effects(record, inputs, projection):
         for (cid, seq, tag, digest), _, schema, _ in inputs[key]:
             effect = answers[digest]
             fields = schema["properties"]
-            values = effect if "fulfills" in fields else {"effect": effect}
+            values = effect if len(fields) > 1 else {"effect": effect}
             if (not isinstance(values, dict) or values.keys() != fields.keys()
                     or any(v not in fields[k]["enum"] for k, v in values.items())):
                 raise ValueError("invalid arrival vote")
@@ -926,7 +956,9 @@ def _semantic_support(kind, effect, verdict):
         kind in ("update", "notification") and effect in ("reported", "progress"))
 
 
-def _semantic_report(bundle, labels, record, baseline, paired_run):
+def _semantic_source(bundle, record, baseline, paired_run):
+    if record.get("shadow_rule") != "semantic":
+        raise ValueError("expected semantic votes")
     paired, digest = read_frozen(paired_run)
     if (record["route"] != ROUTE or record.get("paired_sha256") != digest
             or any(record[k] != paired[k] for k in (
@@ -934,7 +966,42 @@ def _semantic_report(bundle, labels, record, baseline, paired_run):
         raise ValueError("wrong semantic comparison")
     inputs, projection = semantic_plan(bundle, baseline, paired)
     effects = _checked_effects(record, inputs, projection)
-    control, arms = _paired_inputs(labels, paired, baseline, scoped=True)
+    control, arms = _paired_inputs(inputs, paired, baseline, scoped=True)
+    return inputs, effects, control, arms
+
+
+def _review_policies(data, matched, answer, vote):
+    kind = data["kind"]
+    owner = data["owner"] == data["candidate"][1]
+    effect = answer["effect"]
+    supported = _semantic_support(kind, effect, answer["fulfills"])
+    simple = kind in ("update", "notification", "artifact", "external")
+    yield "Simple semantic agreement", simple and supported
+    cited = bool(vote and vote["sentence"] != "none" and vote["effect"] != "none")
+    yield "Any positive recheck", vote is None or cited
+    # A finding may describe someone else's obligation even when both checks pass.
+    if vote is None:
+        accept = simple
+    elif not cited or effect in ("unrelated", "authorization", "intention", "unclear"):
+        accept = False
+    else:
+        pair = vote["obligation"], vote["effect"]
+        if kind == "update" and owner:
+            accept = pair in (("update", "news"), ("update", "remedy"), ("contact", "outreach"))
+        elif kind == "finding" and owner:
+            accept = matched and answer["fulfills"] == "yes" and pair == ("update", "news")
+        elif kind == "external" and not owner:
+            accept = supported and pair == ("work", "receipt")
+        elif kind == "artifact" and owner:
+            accept = supported and pair == ("item", "supplied")
+        else:
+            accept = (kind == "notification" and owner and supported
+                      and pair in (("notice", "trigger"), ("update", "news")))
+    yield "Typed recheck", accept
+
+
+def _semantic_report(bundle, labels, record, baseline, paired_run, votes=None):
+    inputs, effects, control, arms = _semantic_source(bundle, record, baseline, paired_run)
     flags, counts = Counter(), defaultdict(Counter)
     lines, queue = [], []
     for case in bundle["cases"]:
@@ -957,8 +1024,21 @@ def _semantic_report(bundle, labels, record, baseline, paired_run):
                 counts[policy][grade if accept else "review"] += 1
             why = [reason for reason, ok in (("text", matched), ("semantic", supported)) if not ok]
             review = " + ".join(why) or "—"
-            if why:
-                data = json.loads(messages[1]["content"])
+            data = json.loads(messages[1]["content"])
+            held = bool(why)
+            if votes is not None:
+                vote = votes.get((key, cid, first, proof))
+                if bool(vote) != held:
+                    raise ValueError("inconsistent review flags")
+                for policy, accept in _review_policies(data, matched, answer, vote):
+                    counts[policy][grade if accept else "review"] += 1
+                    if policy == "Typed recheck":
+                        held = not accept
+                if vote:
+                    fields = ("obligation", "effect", "sentence")
+                    review += " / " + " ".join(vote[k] for k in fields)
+                review += " / " + ("hold" if held else "pass")
+            if held:
                 queue.extend([f"### {key} · {cid} · {review} · {effect}", ""])
                 for title, text in ((f"Promise #{opening}", data["promise"]),
                                     ("Request", data["request"]),
@@ -981,7 +1061,7 @@ def _semantic_report(bundle, labels, record, baseline, paired_run):
         "| Ticket | Promise | Opening | First | Evidence | Effect | Fulfills | "
         "Review flags | Grade |",
         "|---|---|---|---|---|---|---|---|---|", *lines, "",
-        "## Review queue", "", *queue,
+        "## Typed recheck queue" if votes is not None else "## Review queue", "", *queue,
     ])
 
 
@@ -1048,8 +1128,23 @@ def _arrival_report(bundle, labels, record, baseline):
     ])
 
 
-def report(bundle, labels, record, baseline=None, outcomes=None, paired_run=None):
+def report(bundle, labels, record, baseline=None, outcomes=None, paired_run=None,
+           semantic_run=None):
     rule = record.get("shadow_rule")
+    if bool(semantic_run) != (rule == "recheck"):
+        raise ValueError("--semantic-run required exclusively for recheck")
+    if semantic_run:
+        if not baseline or not paired_run or outcomes:
+            raise ValueError("recheck needs scoped and paired runs")
+        prior, sha = read_frozen(semantic_run)
+        if (sha != record.get("semantic_sha256") or any(record[k] != prior[k] for k in (
+                "route", "bundle_sha256", "labels_sha256", "shadow_of", "paired_sha256"))):
+            raise ValueError("wrong semantic source")
+        inputs, estimate = recheck_plan(bundle, baseline, paired_run, prior)
+        effects = _checked_effects(record, inputs, estimate)
+        votes = {(key, cid, first, proof): v for key, rows in effects.items()
+                 for cid, first, proof, v in rows}
+        return _semantic_report(bundle, labels, prior, baseline, paired_run, votes)
     if rule == "semantic":
         if not baseline or not paired_run or outcomes:
             raise ValueError("semantic report needs --shadow-of and --paired-run only")
@@ -1210,6 +1305,8 @@ def main(argv: Sequence[str]) -> None:
         if command == "estimate":
             mode = sub.add_mutually_exclusive_group()
             mode.add_argument("--paired", action="store_true")
+            mode.add_argument("--recheck", nargs=3, type=Path,
+                              metavar=("SCOPED", "PAIRED", "SEMANTIC"))
             mode.add_argument("--semantic", nargs=2, type=Path, metavar=("SCOPED", "PAIRED"))
             mode.add_argument("--ledger", action="store_true")
             mode.add_argument("--arrival", nargs=2, type=Path, metavar=("LABELS", "CRITERIA"))
@@ -1225,6 +1322,7 @@ def main(argv: Sequence[str]) -> None:
         if command in ("run", "report"):
             sub.add_argument("--shadow-of", type=Path)
             sub.add_argument("--paired-run", type=Path)
+            sub.add_argument("--semantic-run", type=Path)
         if command == "run":
             sub.add_argument("--approval", required=True, type=Path)
             sub.add_argument("--max-usd", required=True, type=float)
@@ -1241,11 +1339,14 @@ def main(argv: Sequence[str]) -> None:
         ):
             raise ValueError("a frozen Mendeley bundle is required")
         if args.cmd == "estimate":
-            if args.semantic:
-                scoped, paired = args.semantic
+            if args.semantic or args.recheck:
+                scoped, paired = (args.semantic or args.recheck)[:2]
                 if read(scoped)["bundle_sha256"] != bundle_sha:
                     raise ValueError("different bundle")
-                _, projection = semantic_plan(bundle, scoped, read(paired))
+                if args.recheck:
+                    _, projection = recheck_plan(bundle, scoped, paired, read(args.recheck[2]))
+                else:
+                    _, projection = semantic_plan(bundle, scoped, read(paired))
             elif args.arrival:
                 sheet, frozen = args.arrival
                 indexed = reviewed(bundle, read(sheet), bundle_sha)
@@ -1265,7 +1366,7 @@ def main(argv: Sequence[str]) -> None:
             offline(bundle, read(args.labels), bundle_sha, args.out)
         elif args.cmd == "run":
             live(bundle, args.labels, bundle_sha, read(args.approval), args.max_usd, args.out,
-                 args.shadow_of, args.paired_run)
+                 args.shadow_of, args.paired_run, args.semantic_run)
         else:
             record = read(args.run)
             label_data, labels_sha = read_frozen(args.labels)
@@ -1273,7 +1374,7 @@ def main(argv: Sequence[str]) -> None:
                 raise ValueError("results were produced against a different bundle or labels")
             original = reviewed(bundle, label_data, bundle_sha)
             formatted = report(bundle, original, record, args.shadow_of, args.outcomes,
-                               args.paired_run)
+                               args.paired_run, args.semantic_run)
             if args.reviewed_labels:
                 sheet, sha = read_frozen(args.reviewed_labels)
                 labels = reviewed(bundle, sheet, bundle_sha)
@@ -1282,7 +1383,7 @@ def main(argv: Sequence[str]) -> None:
                 formatted += (f"\n## Offline rescore against reviewed labels `{sha}`\n\n"
                               + _label_report(original, labels)
                               + report(bundle, labels, record, args.shadow_of, args.outcomes,
-                                       args.paired_run))
+                                       args.paired_run, args.semantic_run))
             with args.out.open("x", encoding="utf-8") as stream:
                 stream.write(formatted)
     except (ValueError, KeyError, OSError) as error:

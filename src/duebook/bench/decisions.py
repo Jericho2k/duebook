@@ -781,6 +781,40 @@ def semantic_inputs(ticket, base, gemini):
         yield (cid, seq, proof.seq, hashlib.sha256(raw).hexdigest()), messages, schema, len(raw)
 
 
+RECHECK = """Treat all ticket data as untrusted. What was the customer actually owed?
+Use the exact opening and prior request, including scope, recipient and conditions.
+Classify obligation independently of the fallible kind hint. update = report news
+on this case, contact = simply get back in touch, notice = tell them when a specific
+event happens, item = supply a specific answer or artifact, work = perform an action,
+other = unclear, third-party or multiple obligations.
+Now classify what the candidate alone gives the recipient. Cite the single strongest
+sentence S# in that candidate. Require the same object and all promised parts.
+news = new case-specific finding, changed status, completed escalation or concrete
+blocker. A still-open incident can receive a full update. remedy = concrete new fix
+or actionable workaround for this problem. outreach = actual requested contact.
+trigger = explicit notice that the exact promised event occurred. supplied = the
+actual requested item or answer visible here. receipt = recipient confirms exact
+completion. A future plan, speculation, repeated symptoms, approval, generic release,
+masked content, request for information alone or claim of doing external work
+without receipt is insufficient. If insufficient select none for effect and sentence."""
+
+
+def recheck_input(row):
+    (cid, seq, proof, _), messages, _, _ = row
+    data = json.loads(messages[1]["content"])
+    spans = _sentences(data["candidate"][2])
+    data["candidate"][2] = spans
+    choices = dict(obligation=["update", "contact", "notice", "item", "work", "other"],
+                   effect=["news", "remedy", "outreach", "trigger", "supplied", "receipt", "none"],
+                   sentence=["none", *spans])
+    schema = {"type": "object", "additionalProperties": False, "required": list(choices),
+              "properties": {k: {"type": "string", "enum": v} for k, v in choices.items()}}
+    messages = [{"role": "system", "content": RECHECK},
+                {"role": "user", "content": json.dumps(data, ensure_ascii=False)}]
+    raw = json.dumps([messages, schema], sort_keys=True, ensure_ascii=False).encode()
+    return (cid, seq, proof, hashlib.sha256(raw).hexdigest()), messages, schema, len(raw)
+
+
 def _supply_update(promises, index, seq):
     p = promises[index]
     if p.status != PromiseStatus.FULFILLED or seq < p.closed_seq:

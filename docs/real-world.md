@@ -482,6 +482,26 @@ decision only. No verifier changes a card, deadline or alert. Review
 uncertain references separately. No rate here measures promises that
 guarded Gemini missed.
 
+### Recheck flagged evidence
+
+Use `real estimate BUNDLE --recheck SCOPED PAIRED SEMANTIC` with the saved
+semantic result. For a separately cleared run set `shadow_rule` to `recheck`,
+bind `semantic_sha256` to that file and replace the estimate. Add
+`--semantic-run SEMANTIC` to both commands above for run and report.
+Use fresh output paths. Only proposals flagged by either check go to the
+model. It classifies the obligation and what the recipient received, then
+selects a sentence from the cited reply without seeing earlier votes.
+
+Simple semantic agreement uses only the original votes for updates, notices,
+artifacts and external actions. Any positive recheck tests how often accepting
+a cited answer would let errors through. Typed recheck requires compatible
+evidence and speaker, retaining explicit vetoes such as unrelated replies.
+An update can be satisfied by news while work still needs recipient confirmation.
+An unflagged finding stays in review because ownership can be ambiguous.
+The queue shows typed holds. The table preserves every proposed closure.
+Sentence numbers count nonempty spans split at line breaks and sentence ends.
+Keep the report and any separate transcript assessments local.
+
 Scope classification now specifies an empty quote for the whole action.
 An invalid structured answer gets one format reminder using the same
 opening prefix. The same span and trigger checks apply twice. An invalid
