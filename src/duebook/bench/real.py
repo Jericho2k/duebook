@@ -39,8 +39,15 @@ from .decisions import (
     DecisionReview,
     acceptance_replay,
     decision_client,
+    evidence_matches,
+    frozen_kind,
+    guarded_evidence,
     opening_positions,
+    reassess_inputs,
+    recheck_input,
+    semantic_inputs,
     split_evidence,
+    validate_inputs,
     variants,
 )
 from .evidence import AnswerReview, EvidenceReview
@@ -64,7 +71,8 @@ from .score import Counts
 
 ROUTE = "OpenRouter / DeepInfra FP8 / " + DEFAULT_MODEL
 PAIRED_ROUTE = ROUTE + " + Google Vertex global / " + DECISION_MODEL
-SHADOW = {"arrival": ArrivalReview,
+SHADOW = {"reassess": ArrivalReview,
+          "arrival": ArrivalReview, "semantic": ArrivalReview, "recheck": ArrivalReview,
           "paired": DecisionReview, "ledger": FullContext, "criteria": KnownPromises,
           "0011": EvidenceReview, "0012": AnswerReview,
           "0013": AnswerReview, "context": AnswerReview, "openings": AnswerReview,
@@ -168,23 +176,90 @@ def arrival_plan(bundle, labels, source):
     runs = {r["ticket"]: run_of(r) for r in source["runs"]}
     if len(runs) != len(source["runs"]) or set(runs) != set(labels):
         raise ValueError("incomplete frozen criteria")
+    inputs = {c["id"]: list(arrival_inputs(to_ticket(c), known_targets(c, labels[c["id"]]),
+                                           runs[c["id"]])) for c in bundle["cases"]}
+    return inputs, _effect_estimate(inputs)
+
+
+def semantic_plan(bundle, baseline, paired):
+    keys = {c["id"] for c in bundle["cases"]}
+    control, arms = _paired_inputs(keys, paired, baseline, scoped=True)
     inputs = {}
-    hashes = []
-    size = calls = 0
+    for case in bundle["cases"]:
+        key, ticket = case["id"], to_ticket(case)
+        base, gemini = control[key], arms[key, "gemini"]
+        validate_inputs(ticket, base, arms[key, "deepseek"], gemini)
+        inputs[key] = list(semantic_inputs(ticket, base, gemini))
+    return inputs, _effect_estimate(inputs)
+
+
+def _target_matches(ticket, base, gemini):
+    return {(cid, first, p.closed_seq) for arm, cid, first, p, _ in
+            acceptance_replay(ticket, base, gemini)
+            if arm == "targeted match" and p.status == "fulfilled"}
+
+
+def recheck_plan(bundle, baseline, paired_run, prior):
+    inputs, effects, control, arms = _semantic_source(bundle, prior, baseline, paired_run)
     for case in bundle["cases"]:
         key = case["id"]
-        targets = known_targets(case, labels[key])
-        rows = list(arrival_inputs(to_ticket(case), targets, runs[key]))
-        inputs[key] = rows
+        matches = _target_matches(to_ticket(case), control[key], arms[key, "gemini"])
+        flagged = []
+        for row, (cid, first, proof, vote) in zip(inputs[key], effects[key], strict=True):
+            kind = control[key].detail["kinds"].get(cid, {}).get("result")
+            if ((cid, first, proof) not in matches
+                    or not _semantic_support(kind, vote["effect"], vote["fulfills"])):
+                flagged.append(recheck_input(row))
+        inputs[key] = flagged
+    return inputs, _effect_estimate(inputs)
+
+
+def _recheck_votes(bundle, baseline, paired_run, semantic_run, record):
+    prior, sha = read_frozen(semantic_run)
+    if (record.get("shadow_rule") != "recheck" or sha != record.get("semantic_sha256")
+            or any(record[k] != prior[k] for k in (
+                "route", "bundle_sha256", "labels_sha256", "shadow_of", "paired_sha256"))):
+        raise ValueError("wrong semantic source")
+    inputs, estimate = recheck_plan(bundle, baseline, paired_run, prior)
+    effects = _checked_effects(record, inputs, estimate)
+    votes = {(key, cid, first, proof): v for key, rows in effects.items()
+             for cid, first, proof, v in rows}
+    return prior, votes
+
+
+def reassess_plan(bundle, baseline, paired_run, semantic_run, record):
+    prior, votes = _recheck_votes(bundle, baseline, paired_run, semantic_run, record)
+    inputs, effects, control, arms = _semantic_source(bundle, prior, baseline, paired_run)
+    proposals = {}
+    for case in bundle["cases"]:
+        key, ticket = case["id"], to_ticket(case)
+        checks = []
+        matches = _target_matches(ticket, control[key], arms[key, "gemini"])
+        for row, (cid, first, proof, answer) in zip(inputs[key], effects[key], strict=True):
+            data = json.loads(row[1][1]["content"])
+            vote = votes.get((key, cid, first, proof))
+            policies = dict(_review_policies(data, (cid, first, proof) in matches, answer, vote))
+            accepted = policies["Typed recheck"]
+            proposals[key, cid, first, proof] = accepted, frozen_kind(data["kind"], data["promise"])
+            if not accepted:
+                checks.extend(reassess_inputs(ticket, row))
+        inputs[key] = checks
+    return inputs, _effect_estimate(inputs), proposals
+
+
+def _effect_estimate(inputs):
+    hashes = []
+    size = calls = 0
+    for rows in inputs.values():
         unique = {k[-1]: n for k, _, _, n in rows}
         calls += len(unique)
         size += sum(unique.values())
         hashes.extend(k for k, _, _, _ in rows)
     price = PRICES[DEFAULT_MODEL]
-    return inputs, dict(route=ROUTE, calls=calls, judgments=len(hashes), max_tokens=64,
-                        inputs_sha256=hashlib.sha256(json.dumps(hashes).encode()).hexdigest(),
-                        expected_usd=(size / 3 * price.input_per_m
-                                      + 12 * calls * price.output_per_m) / 1e6)
+    return dict(route=ROUTE, calls=calls, judgments=len(hashes), max_tokens=64,
+                inputs_sha256=hashlib.sha256(json.dumps(hashes).encode()).hexdigest(),
+                expected_usd=(size / 3 * price.input_per_m
+                              + 12 * calls * price.output_per_m) / 1e6)
 
 
 def annotation_sheet(bundle, bundle_sha):
@@ -272,20 +347,45 @@ def private_method(ledger):
     return method
 
 
-def live(bundle, labels_path, bundle_sha, approval, max_usd, out, baseline=None, paired_run=None):
+def live(bundle, labels_path, bundle_sha, approval, max_usd, out, baseline=None, paired_run=None,
+         semantic_run=None, recheck_run=None):
     projection = estimate(bundle)
     labels, labels_sha = read_frozen(labels_path)
     arrival = approval.get("shadow_rule") == "arrival"
+    if bool(recheck_run) != (approval.get("shadow_rule") == "reassess"):
+        raise ValueError("--recheck-run required exclusively for reassessment")
+    recheck = bool(recheck_run) or approval.get("shadow_rule") == "recheck"
+    if bool(semantic_run) != recheck:
+        raise ValueError("--semantic-run required exclusively for recheck")
+    semantic = recheck or approval.get("shadow_rule") == "semantic"
     paired = approval.get("shadow_rule") == "paired"
     simple = approval.get("shadow_rule") == "ledger"
     criteria = approval.get("shadow_rule") == "criteria"
-    if paired_run and not (simple or criteria):
-        raise ValueError("--paired-run requires a ledger or criteria approval")
+    if paired_run and not (simple or criteria or semantic):
+        raise ValueError("--paired-run requires a ledger, criteria or semantic approval")
     route = PAIRED_ROUTE if paired else ROUTE
     if paired:
         projection = paired_estimate(bundle)
     if simple:
         projection = ledger_estimate(bundle)
+    if semantic:
+        if not baseline or not paired_run:
+            raise ValueError("semantic needs frozen scoped and paired runs")
+        judgments, digest = read_frozen(paired_run)
+        if recheck:
+            prior, prior_sha = read_frozen(semantic_run)
+            if approval.get("semantic_sha256") != prior_sha:
+                raise ValueError("unapproved semantic comparison")
+            if recheck_run:
+                saved_run, saved_sha = read_frozen(recheck_run)
+                if approval.get("recheck_sha256") != saved_sha:
+                    raise ValueError("unapproved recheck")
+                inputs, projection, _ = reassess_plan(
+                    bundle, baseline, paired_run, semantic_run, saved_run)
+            else:
+                inputs, projection = recheck_plan(bundle, baseline, paired_run, prior)
+        else:
+            inputs, projection = semantic_plan(bundle, baseline, judgments)
     if arrival:
         if not baseline:
             raise ValueError("provide frozen criteria")
@@ -312,15 +412,21 @@ def live(bundle, labels_path, bundle_sha, approval, max_usd, out, baseline=None,
         metadata = {"shadow_of": sha, "shadow_rule": rule}
     elif approval.get("shadow_of") or "shadow_rule" in approval:
         raise ValueError("approval covers shadow reviews only")
-    if simple or criteria:
+    if simple or criteria or semantic:
         if (not paired_run or record.get("shadow_rule") != "scoped"
                 or any(r.detail.get("rule") != "scoped" for r in frozen.values())):
             raise ValueError(f"{rule} needs frozen scoped and paired runs")
-        judgments, digest = read_frozen(paired_run)
+        if not semantic:
+            judgments, digest = read_frozen(paired_run)
         if approval.get("paired_sha256") != digest:
             raise ValueError("unapproved paired comparison")
-        _paired_report(bundle, indexed, judgments, baseline, None)
+        if not semantic:
+            _paired_report(bundle, indexed, judgments, baseline, None)
         metadata["paired_sha256"] = digest
+        if recheck:
+            metadata["semantic_sha256"] = prior_sha
+            if recheck_run:
+                metadata["recheck_sha256"] = saved_sha
     if not os.environ.get("DUEBOOK_OPENROUTER_API_KEY"):
         raise ValueError("live evaluation requires DUEBOOK_OPENROUTER_API_KEY")
     journal = out.with_suffix(".journal.jsonl")
@@ -330,7 +436,7 @@ def live(bundle, labels_path, bundle_sha, approval, max_usd, out, baseline=None,
     # An interrupted run keeps its partial journal. Reusing its name would reset the spend ledger.
     journal.touch(exist_ok=False, mode=0o600)
     ledger = Ledger(max_usd, PRICES[DEFAULT_MODEL])
-    if arrival:
+    if arrival or semantic:
         client = decision_client(os.environ["DUEBOOK_OPENROUTER_API_KEY"], DEFAULT_MODEL)
         methods = [ArrivalReview(replace(client, max_tokens=projection["max_tokens"]),
                                  ledger, inputs)]
@@ -355,7 +461,7 @@ def live(bundle, labels_path, bundle_sha, approval, max_usd, out, baseline=None,
                       else EvidenceReview(method, frozen))
         methods = [method]
     started = time.perf_counter()
-    workers = 12 if arrival else 4 if paired or criteria else 1
+    workers = 12 if arrival else 4 if paired or criteria or semantic else 1
     runs = run_all(methods, [to_ticket(c) for c in bundle["cases"]], workers,
                    journal=journal)
     write(
@@ -638,7 +744,7 @@ def _known_report(bundle, labels, runs, controls):
     ])
 
 
-def _paired_report(bundle, labels, record, baseline, outcomes, simple=None, criteria=None):
+def _paired_inputs(labels, record, baseline, *, scoped):
     original, sha = read_frozen(baseline)
     if (record.get("shadow_rule") != "paired" or record["shadow_of"] != sha
             or record["route"] != PAIRED_ROUTE
@@ -649,11 +755,16 @@ def _paired_report(bundle, labels, record, baseline, outcomes, simple=None, crit
     arms = {(r["ticket"], r["method"]): run_of(r) for r in record["runs"]}
     expected = {(key, method) for key in labels for method in ("deepseek", "gemini")}
     if (set(control) != set(labels) or len(control) != len(original["runs"])
-            or (simple is not None or criteria is not None)
-            and any(r.detail.get("rule") != "scoped" for r in control.values())
+            or scoped and any(r.detail.get("rule") != "scoped" for r in control.values())
             or set(arms) != expected or len(arms) != len(record["runs"])
             or any(r.failure for r in (*arms.values(), *control.values()))):
         raise ValueError("incomplete paired comparison")
+    return control, arms
+
+
+def _paired_report(bundle, labels, record, baseline, outcomes, simple=None, criteria=None):
+    control, arms = _paired_inputs(labels, record, baseline,
+                                   scoped=simple is not None or criteria is not None)
     context = {}
     notes = []
     if outcomes is not None:
@@ -866,34 +977,161 @@ def _acceptance_table(rows):
     yield ""
 
 
+def _checked_effects(record, inputs, projection):
+    runs = {r["ticket"]: run_of(r) for r in record["runs"]}
+    if (projection != record["estimate"] or set(runs) != set(inputs)
+            or len(runs) != len(record["runs"])
+            or not math.isclose(sum(r.usage.reported_usd or 0 for r in runs.values()),
+                                record["spend_usd"], abs_tol=1e-10)):
+        raise ValueError("inconsistent arrival comparison")
+    effects = defaultdict(list)
+    for key, run in runs.items():
+        answers = run.detail["answers"]
+        if (run.failure or run.method != "arrival" or run.usage.calls != len(answers)
+                or (answers and run.usage.reported_usd is None)
+                or set(answers) != {k[-1] for k, *_ in inputs[key]}):
+            raise ValueError("incomplete arrival judgments")
+        for (cid, seq, tag, digest), _, schema, _ in inputs[key]:
+            effect = answers[digest]
+            fields = schema["properties"]
+            values = effect if len(fields) > 1 else {"effect": effect}
+            if (not isinstance(values, dict) or values.keys() != fields.keys()
+                    or any(v not in fields[k]["enum"] for k, v in values.items())):
+                raise ValueError("invalid arrival vote")
+            effects[key].append((cid, seq, tag, effect))
+    return effects
+
+
+def _semantic_support(kind, effect, verdict):
+    if verdict != "yes" or (kind == "external" and effect != "confirmed"):
+        return False
+    return effect in ("delivered", "confirmed") or (
+        kind in ("update", "notification") and effect in ("reported", "progress"))
+
+
+def _semantic_source(bundle, record, baseline, paired_run):
+    if record.get("shadow_rule") != "semantic":
+        raise ValueError("expected semantic votes")
+    paired, digest = read_frozen(paired_run)
+    if (record["route"] != ROUTE or record.get("paired_sha256") != digest
+            or any(record[k] != paired[k] for k in (
+                "bundle_sha256", "labels_sha256", "shadow_of"))):
+        raise ValueError("wrong semantic comparison")
+    inputs, projection = semantic_plan(bundle, baseline, paired)
+    effects = _checked_effects(record, inputs, projection)
+    control, arms = _paired_inputs(inputs, paired, baseline, scoped=True)
+    return inputs, effects, control, arms
+
+
+def _review_policies(data, matched, answer, vote):
+    kind = data["kind"]
+    owner = data["owner"] == data["candidate"][1]
+    effect = answer["effect"]
+    supported = _semantic_support(kind, effect, answer["fulfills"])
+    simple = kind in ("update", "notification", "artifact", "external")
+    yield "Simple semantic agreement", simple and supported
+    cited = bool(vote and vote["sentence"] != "none" and vote["effect"] != "none")
+    yield "Any positive recheck", vote is None or cited
+    # A finding may describe someone else's obligation even when both checks pass.
+    if vote is None:
+        accept = simple
+    elif not cited or effect in ("unrelated", "authorization", "intention", "unclear"):
+        accept = False
+    else:
+        pair = vote["obligation"], vote["effect"]
+        if kind == "update" and owner:
+            accept = pair in (("update", "news"), ("update", "remedy"), ("contact", "outreach"))
+        elif kind == "finding" and owner:
+            accept = matched and answer["fulfills"] == "yes" and pair == ("update", "news")
+        elif kind == "external" and not owner:
+            accept = supported and pair == ("work", "receipt")
+        elif kind == "artifact" and owner:
+            accept = supported and pair == ("item", "supplied")
+        else:
+            accept = (kind == "notification" and owner and supported
+                      and pair in (("notice", "trigger"), ("update", "news")))
+    yield "Typed recheck", accept
+
+
+def _semantic_report(bundle, labels, record, baseline, paired_run, votes=None):
+    inputs, effects, control, arms = _semantic_source(bundle, record, baseline, paired_run)
+    flags, counts = Counter(), defaultdict(Counter)
+    lines, queue = [], []
+    for case in bundle["cases"]:
+        key, ticket = case["id"], to_ticket(case)
+        rows = _acceptance_rows(case, labels[key], ticket, control[key], arms[key, "gemini"])
+        grades = {(a, cid, first, proof): (opening, grade)
+                  for a, (_, cid, opening, first, proof, state), grade in rows
+                  if state == "fulfilled"}
+        for row, (_, messages, _, _) in zip(effects[key], inputs[key], strict=True):
+            cid, first, proof, answer = row
+            effect, verdict = answer["effect"], answer["fulfills"]
+            opening, grade = grades["guarded", cid, first, proof]
+            matched = ("targeted match", cid, first, proof) in grades
+            kind = control[key].detail["kinds"].get(cid, {}).get("result")
+            supported = _semantic_support(kind, effect, verdict)
+            flags[effect] += 1
+            for policy, accept in (("Guarded Gemini", True), ("Text filter", matched),
+                                   ("Semantic check", supported),
+                                   ("Both agree", matched and supported)):
+                counts[policy][grade if accept else "review"] += 1
+            why = [reason for reason, ok in (("text", matched), ("semantic", supported)) if not ok]
+            review = " + ".join(why) or "—"
+            data = json.loads(messages[1]["content"])
+            held = bool(why)
+            if votes is not None:
+                vote = votes.get((key, cid, first, proof))
+                if bool(vote) != held:
+                    raise ValueError("inconsistent review flags")
+                for policy, accept in _review_policies(data, matched, answer, vote):
+                    counts[policy][grade if accept else "review"] += 1
+                    if policy == "Typed recheck":
+                        held = not accept
+                if vote:
+                    fields = ("obligation", "effect", "sentence")
+                    review += " / " + " ".join(vote[k] for k in fields)
+                review += " / " + ("hold" if held else "pass")
+            if held:
+                queue.extend([f"### {key} · {cid} · {review} · {effect}", ""])
+                for title, text in ((f"Promise #{opening}", data["promise"]),
+                                    ("Request", data["request"]),
+                                    (f"Evidence #{proof}", data["candidate"][2])):
+                    if text:
+                        queue.extend([title, "", "    " + " ".join(text.split()), ""])
+            lines.append(f"| {key} | {cid} | {opening} | {first} | {proof} | {effect} | "
+                         f"{verdict} | {review} | {grade} |")
+    return "\n".join([
+        "# Guarded Gemini fulfillment review", "",
+        "Every first proposal remains visible. Review flags identify disagreements with "
+        "the guarded decision. Filter rows simulate holding those proposals. "
+        "No card or alert changes. Grades use the supplied labels and event positions.", "",
+        "| Policy | Accepted | Exact | Late | Wrong | Early | Unjudged | Review |",
+        "|---|---:|---:|---:|---:|---:|---:|---:|",
+        *(f"| {name} | {sum(m.values()) - m['review']} | {m['exact']} | {m['late']} | "
+          f"{m['wrong']} | {m['early']} | {m['unjudged']} | {m['review']} |"
+          for name, m in counts.items()), "",
+        ", ".join(f"{n} {k}" for k, n in sorted(flags.items())), "",
+        "| Ticket | Promise | Opening | First | Evidence | Effect | Fulfills | "
+        "Review flags | Grade |",
+        "|---|---|---|---|---|---|---|---|---|", *lines, "",
+        "## Typed recheck queue" if votes is not None else "## Review queue", "", *queue,
+    ])
+
+
 def _arrival_report(bundle, labels, record, baseline):
     source, sha = read_frozen(baseline)
     if (sha != record["shadow_of"] or record["route"] != ROUTE or
             any(record[k] != source[k] for k in ("bundle_sha256", "labels_sha256"))):
         raise ValueError("wrong frozen criteria comparison")
     inputs, projection = arrival_plan(bundle, labels, source)
-    runs = {r["ticket"]: run_of(r) for r in record["runs"]}
+    effects = _checked_effects(record, inputs, projection)
     frozen = {r["ticket"]: run_of(r) for r in source["runs"]}
-    if (projection != record["estimate"] or set(runs) != set(labels)
-            or len(runs) != len(record["runs"])
-            or not math.isclose(sum(r.usage.reported_usd or 0 for r in runs.values()),
-                                record["spend_usd"], abs_tol=1e-10)):
-        raise ValueError("inconsistent arrival comparison")
     counts = defaultdict(Counter)
     lines = []
     for case in bundle["cases"]:
         key, ticket = case["id"], to_ticket(case)
-        run = runs[key]
-        answers = run.detail["answers"]
-        if (run.failure or run.method != "arrival" or run.usage.calls != len(answers)
-                or (answers and run.usage.reported_usd is None)
-                or set(answers) != {k[-1] for k, *_ in inputs[key]}):
-            raise ValueError("incomplete arrival judgments")
         history = defaultdict(list)
-        for (cid, seq, arm, digest), _, schema, _ in inputs[key]:
-            effect = answers[digest]
-            if effect not in schema["properties"]["effect"]["enum"]:
-                raise ValueError("invalid arrival vote")
+        for cid, seq, arm, effect in effects[key]:
             history[cid, arm].append((seq, effect))
         targets = known_targets(case, labels[key])
         refs = {c["id"]: c["fulfillment"] for c in labels[key]["commitments"]}
@@ -943,8 +1181,84 @@ def _arrival_report(bundle, labels, record, baseline):
     ])
 
 
-def report(bundle, labels, record, baseline=None, outcomes=None, paired_run=None):
+def reassess_choices(proposals, effects, inputs):
+    groups = defaultdict(list)
+    for key, rows in effects.items():
+        for (cid, first, seq, vote), (_, msgs, _, _) in zip(rows, inputs[key], strict=True):
+            spans = json.loads(msgs[1]["content"])["candidate"][2]
+            groups[key, cid, first].append((seq, vote, spans))
+    for identity, (accepted, kind) in proposals.items():
+        key, cid, first, proof = identity
+        names = ("Current", "A", "B", "C first", "C", "Guarded", "Exact scope")
+        choices = dict.fromkeys(names, proof if accepted else None)
+        for seq, vote, spans in groups[key, cid, first]:
+            if "met" in vote:
+                if vote["met"] == "yes" and vote["sentence"] != "none":
+                    choices["A"] = seq
+                continue
+            initial = seq == proof
+            text = " ".join(spans.values()) if initial else spans.get(vote["sentence"], "")
+            if guarded_evidence(kind, vote, text, initial=initial, met=bool(choices["A"])):
+                choices["Guarded"] = choices["Guarded"] or seq
+                if vote["scope"] == "exact":
+                    choices["Exact scope"] = choices["Exact scope"] or seq
+            if seq == proof and evidence_matches(vote["obligation"], vote):
+                choices["B"] = seq
+            if choices["C"] is None and evidence_matches(kind, vote):
+                choices["C"] = seq
+                if seq == proof:
+                    choices["C first"] = seq
+        yield identity, choices
+
+
+def _reassess_report(bundle, baseline, paired_run, semantic_run, recheck_run, record):
+    previous, sha = read_frozen(recheck_run)
+    if (record.get("recheck_sha256") != sha or any(record[k] != previous[k] for k in (
+            "route", "bundle_sha256", "labels_sha256", "shadow_of", "paired_sha256",
+            "semantic_sha256"))):
+        raise ValueError("wrong recheck source")
+    inputs, estimate, proposals = reassess_plan(
+        bundle, baseline, paired_run, semantic_run, previous)
+    effects = _checked_effects(record, inputs, estimate)
+    lines = ["# First accepted evidence by policy", "",
+             "Event numbers identify evidence. A dash means review. "
+             "Score against transcript assessments separately.", "",
+             "| Ticket | Promise | First | Proof | Current | A | B | C first | C | "
+             "Guarded | Exact scope |",
+             "|---|---|---|---|---|---|---|---|---|---|---|"]
+    counts = Counter()
+    for identity, choices in reassess_choices(proposals, effects, inputs):
+        counts.update(name for name, seq in choices.items() if seq)
+        cells = (*identity, *choices.values())
+        lines.append("| " + " | ".join(str(c or "—") for c in cells) + " |")
+    lines.extend(["", "Accepted " + ", ".join(f"{k} {v}" for k, v in counts.items()), "",
+                  "## Cited judgments", ""])
+    for key, rows in effects.items():
+        for (cid, _, seq, vote), (_, msgs, _, _) in zip(rows, inputs[key], strict=True):
+            spans = json.loads(msgs[1]["content"])["candidate"][2]
+            quote = spans.get(vote["sentence"], "—")
+            lines.append(f"- {key} {cid} #{seq} {vote} — {quote}")
+    return "\n".join(lines)
+
+
+def report(bundle, labels, record, baseline=None, outcomes=None, paired_run=None,
+           semantic_run=None, recheck_run=None):
     rule = record.get("shadow_rule")
+    if bool(recheck_run) != (rule == "reassess"):
+        raise ValueError("--recheck-run required exclusively for reassessment")
+    if bool(semantic_run) != (rule in ("recheck", "reassess")):
+        raise ValueError("incorrect --semantic-run binding")
+    if semantic_run:
+        if not baseline or not paired_run or outcomes:
+            raise ValueError("recheck needs scoped and paired runs")
+        if recheck_run:
+            return _reassess_report(bundle, baseline, paired_run, semantic_run, recheck_run, record)
+        prior, votes = _recheck_votes(bundle, baseline, paired_run, semantic_run, record)
+        return _semantic_report(bundle, labels, prior, baseline, paired_run, votes)
+    if rule == "semantic":
+        if not baseline or not paired_run or outcomes:
+            raise ValueError("semantic report needs --shadow-of and --paired-run only")
+        return _semantic_report(bundle, labels, record, baseline, paired_run)
     if rule == "arrival":
         if not baseline or paired_run or outcomes:
             raise ValueError("arrival report needs only --shadow-of CRITERIA")
@@ -1101,6 +1415,11 @@ def main(argv: Sequence[str]) -> None:
         if command == "estimate":
             mode = sub.add_mutually_exclusive_group()
             mode.add_argument("--paired", action="store_true")
+            mode.add_argument("--reassess", nargs=4, type=Path,
+                              metavar=("SCOPED", "PAIRED", "SEMANTIC", "RECHECK"))
+            mode.add_argument("--recheck", nargs=3, type=Path,
+                              metavar=("SCOPED", "PAIRED", "SEMANTIC"))
+            mode.add_argument("--semantic", nargs=2, type=Path, metavar=("SCOPED", "PAIRED"))
             mode.add_argument("--ledger", action="store_true")
             mode.add_argument("--arrival", nargs=2, type=Path, metavar=("LABELS", "CRITERIA"))
             mode.add_argument("--criteria", type=Path, metavar="LABELS")
@@ -1115,6 +1434,8 @@ def main(argv: Sequence[str]) -> None:
         if command in ("run", "report"):
             sub.add_argument("--shadow-of", type=Path)
             sub.add_argument("--paired-run", type=Path)
+            sub.add_argument("--semantic-run", type=Path)
+            sub.add_argument("--recheck-run", type=Path)
         if command == "run":
             sub.add_argument("--approval", required=True, type=Path)
             sub.add_argument("--max-usd", required=True, type=float)
@@ -1131,7 +1452,18 @@ def main(argv: Sequence[str]) -> None:
         ):
             raise ValueError("a frozen Mendeley bundle is required")
         if args.cmd == "estimate":
-            if args.arrival:
+            if args.semantic or args.recheck or args.reassess:
+                scoped, paired = (args.semantic or args.recheck or args.reassess)[:2]
+                if read(scoped)["bundle_sha256"] != bundle_sha:
+                    raise ValueError("different bundle")
+                if args.reassess:
+                    _, projection, _ = reassess_plan(
+                        bundle, scoped, paired, args.reassess[2], read(args.reassess[3]))
+                elif args.recheck:
+                    _, projection = recheck_plan(bundle, scoped, paired, read(args.recheck[2]))
+                else:
+                    _, projection = semantic_plan(bundle, scoped, read(paired))
+            elif args.arrival:
                 sheet, frozen = args.arrival
                 indexed = reviewed(bundle, read(sheet), bundle_sha)
                 _, projection = arrival_plan(bundle, indexed, read(frozen))
@@ -1150,7 +1482,7 @@ def main(argv: Sequence[str]) -> None:
             offline(bundle, read(args.labels), bundle_sha, args.out)
         elif args.cmd == "run":
             live(bundle, args.labels, bundle_sha, read(args.approval), args.max_usd, args.out,
-                 args.shadow_of, args.paired_run)
+                 args.shadow_of, args.paired_run, args.semantic_run, args.recheck_run)
         else:
             record = read(args.run)
             label_data, labels_sha = read_frozen(args.labels)
@@ -1158,7 +1490,7 @@ def main(argv: Sequence[str]) -> None:
                 raise ValueError("results were produced against a different bundle or labels")
             original = reviewed(bundle, label_data, bundle_sha)
             formatted = report(bundle, original, record, args.shadow_of, args.outcomes,
-                               args.paired_run)
+                               args.paired_run, args.semantic_run, args.recheck_run)
             if args.reviewed_labels:
                 sheet, sha = read_frozen(args.reviewed_labels)
                 labels = reviewed(bundle, sheet, bundle_sha)
@@ -1167,7 +1499,7 @@ def main(argv: Sequence[str]) -> None:
                 formatted += (f"\n## Offline rescore against reviewed labels `{sha}`\n\n"
                               + _label_report(original, labels)
                               + report(bundle, labels, record, args.shadow_of, args.outcomes,
-                                       args.paired_run))
+                                       args.paired_run, args.semantic_run, args.recheck_run))
             with args.out.open("x", encoding="utf-8") as stream:
                 stream.write(formatted)
     except (ValueError, KeyError, OSError) as error:

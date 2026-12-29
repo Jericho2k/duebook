@@ -272,7 +272,15 @@ For one action return an empty quote to select the entire supplied promise.
 For several, copy a unique nonoverlapping span per action inside promise, in
 order. Never add a shared verb to a later span. Use timing only for exact
 governing words from the opening, otherwise empty. Never calculate a date.
-If inseparable or the trigger is unclear, return one unsure action."""
+If inseparable or the trigger is unclear, return one unsure action.
+For EVERY single action including notifications, set quote to the empty string.
+Example: {"actions":[{"result":"update","quote":"","timing":""}]}.
+Only arrays with two or more actions use nonempty quotes."""
+SCOPE_RETRY = """
+The previous response failed format validation. Recheck the original promise.
+One action: quote MUST be "". Multiple actions: use only ordered, nonoverlapping
+verbatim parts of promise, each occurring exactly once. Never paraphrase.
+For a notification copy timing exactly from promise. No surrounding text."""
 PART = {
     **LINK_SCHEMA, "required": ["quote", "result", "timing"],
     "properties": {"result": {"type": "string", "enum": OUTCOMES},
@@ -287,14 +295,18 @@ SCOPE_SCHEMA = {
 def _scope(reader, data):
     """Keep distinct source offsets for review. A split cannot inherit a close or date."""
     data = {field: data[field] for field in ("earlier", "opening", "promise")}
-    try:
-        answer = reader.complete_json([
-            {"role": "system", "content": SCOPE},
-            {"role": "user", "content": json.dumps(data, ensure_ascii=False)},
-        ], SCOPE_SCHEMA, "obligation_scope").data
-    except ModelError:
-        return {"result": "failed"}
-    return _validate_scope(answer, data["promise"], data["opening"], triggered=True)
+    for prompt in (SCOPE, SCOPE + SCOPE_RETRY):
+        try:
+            answer = reader.complete_json([
+                {"role": "system", "content": prompt},
+                {"role": "user", "content": json.dumps(data, ensure_ascii=False)},
+            ], SCOPE_SCHEMA, "obligation_scope").data
+        except ModelError:
+            return {"result": "failed"}
+        scope = _validate_scope(answer, data["promise"], data["opening"], triggered=True)
+        if scope["result"] != "invalid":
+            return scope
+    return {"result": "invalid"}
 
 
 def _validate_scope(answer, quote, opening, *, triggered=False):

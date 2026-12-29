@@ -1788,3 +1788,163 @@ def test_short_confirmation_inherits_only_the_preceding_public_question():
         prompt = replace(agent, seq=4, public=not private, text="Please confirm it is resolved.")
         edited = replace(ticket, events=(first, opening, handoff, prompt, proof))
         assert decisions._aligned(edited, c, {"result": "external"}, proof) == (not private)
+
+
+@pytest.mark.parametrize("repaired", [True, False])
+def test_scope_retries_invalid_span_once_without_weakening_validation(repaired):
+    from duebook.bench.evidence import _scope
+
+    calls = []
+
+    class Reader:
+        def complete_json(self, messages, schema, name):
+            calls.append(messages)
+            quote = "" if repaired and len(calls) == 2 else "lamp"
+            return Completion({"actions": [dict(result="artifact", timing="", quote=quote)]},
+                              real.Usage(calls=1))
+
+    promise = "I will send a lamp and shade."
+    scope = _scope(Reader(), dict(promise=promise, opening=promise, earlier=[]))
+    assert len(calls) == 2 and calls[0][1] == calls[1][1] and calls[0][0] != calls[1][0]
+    assert scope.get("quote") == (promise if repaired else None)
+    assert scope["result"] == ("artifact" if repaired else "invalid")
+
+
+@pytest.mark.parametrize("kind,effect,expected", [
+    ("external", "authorization", False), ("update", "intention", False),
+    ("external", "progress", False), ("external", "reported", False),
+    ("external", "confirmed", True), ("notification", "reported", True),
+    ("update", "progress", True), ("finding", "delivered", True),
+])
+def test_evidence_type_limits_even_an_affirmative_vote(kind, effect, expected):
+    assert real._semantic_support(kind, effect, "yes") is expected
+    assert not real._semantic_support(kind, effect, "unclear")
+
+
+def test_semantic_review_retains_text_disagreements_and_validates_the_pair(tmp_path, monkeypatch):
+    bundle, labels, path, source, pair, out, approval = _frozen_comparison(tmp_path)
+    indexed = reviewed(bundle, labels, "abc")
+    inputs, estimate = real.semantic_plan(bundle, source, read(pair))
+    assert estimate["calls"] == 1
+    (_, messages, schema, _), = next(iter(inputs.values()))
+    data = json.loads(messages[1]["content"])
+    assert data["candidate"][0] == 5 and data["opening"] == 2
+    assert [t[0] for t in data["history"]] == [1, 2, 4]
+    assert "confirmed" not in schema["properties"]["effect"]["enum"]
+    assert "mendeley:" not in str(messages)
+    monkeypatch.setenv("DUEBOOK_OPENROUTER_API_KEY", "fake")
+    approval.update(shadow_rule="semantic", estimate=estimate)
+    calls = []
+
+    def respond(url, *, json, **kwargs):
+        calls.append(json)
+        assert json["messages"] == messages
+        content = '{"effect":"delivered","fulfills":"yes"}'
+        return httpx.Response(200, json={"choices": [{"message": {"content": content}}],
+                                        "usage": {"cost": .0001, "prompt_tokens": 10}})
+
+    monkeypatch.setattr(httpx, "post", respond)
+    with pytest.raises(ValueError, match="unapproved paired"):
+        real.live(bundle, path, "abc", approval, .1, out, source, pair)
+    assert not calls
+    approval["paired_sha256"] = digest(pair)
+    real.live(bundle, path, "abc", approval, .1, out, source, pair)
+    assert len(calls) == 1
+    record = read(out)
+    report = real.report(bundle, indexed, record, source, paired_run=pair)
+    assert "| Guarded Gemini | 1 |" in report and "| Semantic check | 1 |" in report
+    assert "| Text filter | 0 |" in report and "Evidence #5" in report
+    answer = next(iter(record["runs"][0]["detail"]["answers"].values()))
+    answer["effect"] = "confirmed"
+    with pytest.raises(ValueError, match="invalid arrival vote"):
+        real.report(bundle, indexed, record, source, paired_run=pair)
+
+
+def test_recheck_requires_frozen_votes_and_cites_only_candidate_sentences(tmp_path, monkeypatch):
+    bundle, labels, path, source, pair, out, approval = _frozen_comparison(tmp_path)
+    monkeypatch.setenv("DUEBOOK_OPENROUTER_API_KEY", "fake")
+    approval.update(shadow_rule="semantic", paired_sha256=digest(pair),
+                    estimate=real.semantic_plan(bundle, source, read(pair))[1])
+    responses = iter(['{"effect":"progress","fulfills":"no"}',
+                      '{"obligation":"update","effect":"news","sentence":"S1"}'])
+
+    def respond(url, **kwargs):
+        return httpx.Response(200, json={"choices": [{"message": {"content": next(responses)}}],
+                                        "usage": {"cost": .0001, "prompt_tokens": 10}})
+
+    monkeypatch.setattr(httpx, "post", respond)
+    real.live(bundle, path, "abc", approval, .1, out, source, pair)
+    inputs, estimate = real.recheck_plan(bundle, source, pair, read(out))
+    (_, messages, schema, _), = next(iter(inputs.values()))
+    candidate = json.loads(messages[1]["content"])["candidate"]
+    assert schema["properties"]["sentence"]["enum"] == ["none", *candidate[2]]
+    assert "fulfills" not in messages[1]["content"]
+    target = tmp_path / "recheck.json"
+    approval.update(shadow_rule="recheck", estimate=estimate)
+    with pytest.raises(ValueError, match="unapproved semantic"):
+        real.live(bundle, path, "abc", approval, .1, target, source, pair, out)
+    approval["semantic_sha256"] = digest(out)
+    real.live(bundle, path, "abc", approval, .1, target, source, pair, out)
+    record = read(target)
+    indexed = reviewed(bundle, labels, "abc")
+    report = real.report(bundle, indexed, record, source, paired_run=pair, semantic_run=out)
+    assert "| Typed recheck |" in report and "update news S1" in report
+    next(iter(record["runs"][0]["detail"]["answers"].values()))["sentence"] = "S999"
+    with pytest.raises(ValueError, match="invalid arrival vote"):
+        real.report(bundle, indexed, record, source, paired_run=pair, semantic_run=out)
+
+
+@pytest.mark.parametrize("kind,owner,prior,obligation,effect,citation,accept", [
+    ("update", True, "progress", "update", "news", "S1", True),
+    ("update", True, "progress", "update", "news", "none", False),
+    ("update", True, "unrelated", "update", "news", "S1", False),
+    ("notification", True, "reported", "notice", "trigger", "S1", False),
+    ("external", True, "reported", "work", "receipt", "S1", False),
+    ("external", False, "confirmed", "work", "receipt", "S1", True),
+])
+def test_recheck_requires_evidence_for_owed_action(kind, owner, prior, obligation, effect,
+                                                   citation, accept):
+    data = dict(kind=kind, owner="agent", candidate=[5, "agent" if owner else "customer"])
+    answer = dict(effect=prior, fulfills="yes" if kind == "external" else "no")
+    vote = dict(obligation=obligation, effect=effect, sentence=citation)
+    assert dict(real._review_policies(data, True, answer, vote))["Typed recheck"] is accept
+
+
+def test_reassessment_freezes_opening_and_keeps_each_reply_prefix_private():
+    ticket, _ = _shadow_ticket("We will update you.", "We found the kiln in Bremen.")
+    data = dict(kind="update", owner="company", opening=2, promise=ticket.events[1].text,
+                history=[[1, "customer", ticket.events[0].text]])
+    row = (("cid", 2, 2, ""), [{}, {"content": json.dumps(data)}], {}, 0)
+    a, b, later = list(decisions.reassess_inputs(ticket, row))
+    assert "Bremen" not in str([a, b])
+    assert "criterion" in json.loads(a[1][1]["content"])
+    assert "criterion" not in json.loads(b[1][1]["content"])
+    assert [t[0] for t in json.loads(later[1][1]["content"])["history"]] == [1, 2, 4]
+    assert later[0][2] == 5
+
+
+def test_first_accepted_evidence_survives_a_later_better_answer():
+    def entry(seq, text, vote):
+        data = dict(candidate=[seq, "company", {"S1": text}])
+        return ("c", 3, seq, vote), ((), [{}, {"content": json.dumps(data)}], {}, 0)
+
+    finding = dict(obligation="update", scope="exact", effect="finding", sentence="S1")
+    votes, inputs = zip(
+        entry(3, "It might be invalid.", dict(met="yes", sentence="S1")),
+        entry(3, "It might be invalid.", finding),
+        entry(4, "We will update you.", finding),
+        entry(5, "We identified the cause.", finding),
+        entry(6, "We confirmed the cause.", finding), strict=True)
+    proposals = {("t", "c", 3, 3): (False, "update"), ("t", "other", 4, 4): (True, None)}
+    (_, held), (_, accepted) = real.reassess_choices(proposals, {"t": votes}, {"t": inputs})
+    assert held["A"] == held["B"] == held["C"] == 3
+    assert held["Guarded"] == 5 and held["Current"] is None
+    assert set(accepted.values()) == {4}
+
+
+def test_fix_notice_requires_readiness_and_closure_intent_is_ineligible():
+    assert decisions.frozen_kind("update", "we will close this issue") is None
+    kind = decisions.frozen_kind("notification", "once ready we will update you")
+    vote = dict(scope="exact", effect="status", sentence="S1")
+    assert not decisions.evidence_matches(kind, vote)
+    assert decisions.evidence_matches(kind, vote | dict(effect="readiness"))
