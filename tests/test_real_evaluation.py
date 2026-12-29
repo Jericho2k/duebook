@@ -1908,3 +1908,43 @@ def test_recheck_requires_evidence_for_owed_action(kind, owner, prior, obligatio
     answer = dict(effect=prior, fulfills="yes" if kind == "external" else "no")
     vote = dict(obligation=obligation, effect=effect, sentence=citation)
     assert dict(real._review_policies(data, True, answer, vote))["Typed recheck"] is accept
+
+
+def test_reassessment_freezes_opening_and_keeps_each_reply_prefix_private():
+    ticket, _ = _shadow_ticket("We will update you.", "We found the kiln in Bremen.")
+    data = dict(kind="update", owner="company", opening=2, promise=ticket.events[1].text,
+                history=[[1, "customer", ticket.events[0].text]])
+    row = (("cid", 2, 2, ""), [{}, {"content": json.dumps(data)}], {}, 0)
+    a, b, later = list(decisions.reassess_inputs(ticket, row))
+    assert "Bremen" not in str([a, b])
+    assert "criterion" in json.loads(a[1][1]["content"])
+    assert "criterion" not in json.loads(b[1][1]["content"])
+    assert [t[0] for t in json.loads(later[1][1]["content"])["history"]] == [1, 2, 4]
+    assert later[0][2] == 5
+
+
+def test_first_accepted_evidence_survives_a_later_better_answer():
+    def entry(seq, text, vote):
+        data = dict(candidate=[seq, "company", {"S1": text}])
+        return ("c", 3, seq, vote), ((), [{}, {"content": json.dumps(data)}], {}, 0)
+
+    finding = dict(obligation="update", scope="exact", effect="finding", sentence="S1")
+    votes, inputs = zip(
+        entry(3, "It might be invalid.", dict(met="yes", sentence="S1")),
+        entry(3, "It might be invalid.", finding),
+        entry(4, "We will update you.", finding),
+        entry(5, "We identified the cause.", finding),
+        entry(6, "We confirmed the cause.", finding), strict=True)
+    proposals = {("t", "c", 3, 3): (False, "update"), ("t", "other", 4, 4): (True, None)}
+    (_, held), (_, accepted) = real.reassess_choices(proposals, {"t": votes}, {"t": inputs})
+    assert held["A"] == held["B"] == held["C"] == 3
+    assert held["Guarded"] == 5 and held["Current"] is None
+    assert set(accepted.values()) == {4}
+
+
+def test_fix_notice_requires_readiness_and_closure_intent_is_ineligible():
+    assert decisions.frozen_kind("update", "we will close this issue") is None
+    kind = decisions.frozen_kind("notification", "once ready we will update you")
+    vote = dict(scope="exact", effect="status", sentence="S1")
+    assert not decisions.evidence_matches(kind, vote)
+    assert decisions.evidence_matches(kind, vote | dict(effect="readiness"))

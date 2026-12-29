@@ -507,3 +507,29 @@ An invalid structured answer gets one format reminder using the same
 opening prefix. The same span and trigger checks apply twice. An invalid
 retry stays invalid. Transport failures remain visible. Check output
 validity separately from the accuracy of classifications and splits.
+
+### Reassess held updates
+
+Estimate with `real estimate BUNDLE --reassess SCOPED PAIRED SEMANTIC RECHECK`.
+Use the same run and report commands as for recheck, adding
+`--recheck-run RECHECK`. Obtain separate clearance with the new estimate,
+`shadow_rule` set to `reassess` and `recheck_sha256` bound to the saved
+recheck alongside the earlier bindings. Keep all results local.
+
+All policies preserve typed passes and hold unsupported promise types.
+Only held updates, contact, explicit update notices and simple check-and-report
+bundles are eligible. A asks whether the first citation meets the criterion
+fixed from the opening. B infers the obligation and classifies the evidence
+independently. C applies the fixed obligation to B's evidence, first at the
+original citation, then at each later public owner reply. Each judgment sees
+only its prefix. The benchmark collects all eligible replies for comparison,
+including those after a simulated pass. Score only the first pass.
+
+Two exploratory policies were designed after inspecting development errors.
+Guarded requires A's approval plus compatible evidence on the first reply,
+vetoes tentative wording and allows later explicit findings with exact scope.
+It can accept initial findings despite partial or unclear scope. Exact scope
+requires exact scope throughout. Neither provides a safety guarantee.
+The report shows event numbers. For transcript scoring, map events back to
+public message positions and check the actual evidence against the accepted
+citations. A later uncatalogued citation needs separate adjudication.

@@ -39,7 +39,11 @@ from .decisions import (
     DecisionReview,
     acceptance_replay,
     decision_client,
+    evidence_matches,
+    frozen_kind,
+    guarded_evidence,
     opening_positions,
+    reassess_inputs,
     recheck_input,
     semantic_inputs,
     split_evidence,
@@ -67,7 +71,8 @@ from .score import Counts
 
 ROUTE = "OpenRouter / DeepInfra FP8 / " + DEFAULT_MODEL
 PAIRED_ROUTE = ROUTE + " + Google Vertex global / " + DECISION_MODEL
-SHADOW = {"arrival": ArrivalReview, "semantic": ArrivalReview, "recheck": ArrivalReview,
+SHADOW = {"reassess": ArrivalReview,
+          "arrival": ArrivalReview, "semantic": ArrivalReview, "recheck": ArrivalReview,
           "paired": DecisionReview, "ledger": FullContext, "criteria": KnownPromises,
           "0011": EvidenceReview, "0012": AnswerReview,
           "0013": AnswerReview, "context": AnswerReview, "openings": AnswerReview,
@@ -188,13 +193,17 @@ def semantic_plan(bundle, baseline, paired):
     return inputs, _effect_estimate(inputs)
 
 
+def _target_matches(ticket, base, gemini):
+    return {(cid, first, p.closed_seq) for arm, cid, first, p, _ in
+            acceptance_replay(ticket, base, gemini)
+            if arm == "targeted match" and p.status == "fulfilled"}
+
+
 def recheck_plan(bundle, baseline, paired_run, prior):
     inputs, effects, control, arms = _semantic_source(bundle, prior, baseline, paired_run)
     for case in bundle["cases"]:
         key = case["id"]
-        matches = {(cid, first, p.closed_seq) for arm, cid, first, p, _ in
-                   acceptance_replay(to_ticket(case), control[key], arms[key, "gemini"])
-                   if arm == "targeted match" and p.status == "fulfilled"}
+        matches = _target_matches(to_ticket(case), control[key], arms[key, "gemini"])
         flagged = []
         for row, (cid, first, proof, vote) in zip(inputs[key], effects[key], strict=True):
             kind = control[key].detail["kinds"].get(cid, {}).get("result")
@@ -203,6 +212,39 @@ def recheck_plan(bundle, baseline, paired_run, prior):
                 flagged.append(recheck_input(row))
         inputs[key] = flagged
     return inputs, _effect_estimate(inputs)
+
+
+def _recheck_votes(bundle, baseline, paired_run, semantic_run, record):
+    prior, sha = read_frozen(semantic_run)
+    if (record.get("shadow_rule") != "recheck" or sha != record.get("semantic_sha256")
+            or any(record[k] != prior[k] for k in (
+                "route", "bundle_sha256", "labels_sha256", "shadow_of", "paired_sha256"))):
+        raise ValueError("wrong semantic source")
+    inputs, estimate = recheck_plan(bundle, baseline, paired_run, prior)
+    effects = _checked_effects(record, inputs, estimate)
+    votes = {(key, cid, first, proof): v for key, rows in effects.items()
+             for cid, first, proof, v in rows}
+    return prior, votes
+
+
+def reassess_plan(bundle, baseline, paired_run, semantic_run, record):
+    prior, votes = _recheck_votes(bundle, baseline, paired_run, semantic_run, record)
+    inputs, effects, control, arms = _semantic_source(bundle, prior, baseline, paired_run)
+    proposals = {}
+    for case in bundle["cases"]:
+        key, ticket = case["id"], to_ticket(case)
+        checks = []
+        matches = _target_matches(ticket, control[key], arms[key, "gemini"])
+        for row, (cid, first, proof, answer) in zip(inputs[key], effects[key], strict=True):
+            data = json.loads(row[1][1]["content"])
+            vote = votes.get((key, cid, first, proof))
+            policies = dict(_review_policies(data, (cid, first, proof) in matches, answer, vote))
+            accepted = policies["Typed recheck"]
+            proposals[key, cid, first, proof] = accepted, frozen_kind(data["kind"], data["promise"])
+            if not accepted:
+                checks.extend(reassess_inputs(ticket, row))
+        inputs[key] = checks
+    return inputs, _effect_estimate(inputs), proposals
 
 
 def _effect_estimate(inputs):
@@ -306,11 +348,13 @@ def private_method(ledger):
 
 
 def live(bundle, labels_path, bundle_sha, approval, max_usd, out, baseline=None, paired_run=None,
-         semantic_run=None):
+         semantic_run=None, recheck_run=None):
     projection = estimate(bundle)
     labels, labels_sha = read_frozen(labels_path)
     arrival = approval.get("shadow_rule") == "arrival"
-    recheck = approval.get("shadow_rule") == "recheck"
+    if bool(recheck_run) != (approval.get("shadow_rule") == "reassess"):
+        raise ValueError("--recheck-run required exclusively for reassessment")
+    recheck = bool(recheck_run) or approval.get("shadow_rule") == "recheck"
     if bool(semantic_run) != recheck:
         raise ValueError("--semantic-run required exclusively for recheck")
     semantic = recheck or approval.get("shadow_rule") == "semantic"
@@ -332,7 +376,14 @@ def live(bundle, labels_path, bundle_sha, approval, max_usd, out, baseline=None,
             prior, prior_sha = read_frozen(semantic_run)
             if approval.get("semantic_sha256") != prior_sha:
                 raise ValueError("unapproved semantic comparison")
-            inputs, projection = recheck_plan(bundle, baseline, paired_run, prior)
+            if recheck_run:
+                saved_run, saved_sha = read_frozen(recheck_run)
+                if approval.get("recheck_sha256") != saved_sha:
+                    raise ValueError("unapproved recheck")
+                inputs, projection, _ = reassess_plan(
+                    bundle, baseline, paired_run, semantic_run, saved_run)
+            else:
+                inputs, projection = recheck_plan(bundle, baseline, paired_run, prior)
         else:
             inputs, projection = semantic_plan(bundle, baseline, judgments)
     if arrival:
@@ -374,6 +425,8 @@ def live(bundle, labels_path, bundle_sha, approval, max_usd, out, baseline=None,
         metadata["paired_sha256"] = digest
         if recheck:
             metadata["semantic_sha256"] = prior_sha
+            if recheck_run:
+                metadata["recheck_sha256"] = saved_sha
     if not os.environ.get("DUEBOOK_OPENROUTER_API_KEY"):
         raise ValueError("live evaluation requires DUEBOOK_OPENROUTER_API_KEY")
     journal = out.with_suffix(".journal.jsonl")
@@ -1128,22 +1181,79 @@ def _arrival_report(bundle, labels, record, baseline):
     ])
 
 
+def reassess_choices(proposals, effects, inputs):
+    groups = defaultdict(list)
+    for key, rows in effects.items():
+        for (cid, first, seq, vote), (_, msgs, _, _) in zip(rows, inputs[key], strict=True):
+            spans = json.loads(msgs[1]["content"])["candidate"][2]
+            groups[key, cid, first].append((seq, vote, spans))
+    for identity, (accepted, kind) in proposals.items():
+        key, cid, first, proof = identity
+        names = ("Current", "A", "B", "C first", "C", "Guarded", "Exact scope")
+        choices = dict.fromkeys(names, proof if accepted else None)
+        for seq, vote, spans in groups[key, cid, first]:
+            if "met" in vote:
+                if vote["met"] == "yes" and vote["sentence"] != "none":
+                    choices["A"] = seq
+                continue
+            initial = seq == proof
+            text = " ".join(spans.values()) if initial else spans.get(vote["sentence"], "")
+            if guarded_evidence(kind, vote, text, initial=initial, met=bool(choices["A"])):
+                choices["Guarded"] = choices["Guarded"] or seq
+                if vote["scope"] == "exact":
+                    choices["Exact scope"] = choices["Exact scope"] or seq
+            if seq == proof and evidence_matches(vote["obligation"], vote):
+                choices["B"] = seq
+            if choices["C"] is None and evidence_matches(kind, vote):
+                choices["C"] = seq
+                if seq == proof:
+                    choices["C first"] = seq
+        yield identity, choices
+
+
+def _reassess_report(bundle, baseline, paired_run, semantic_run, recheck_run, record):
+    previous, sha = read_frozen(recheck_run)
+    if (record.get("recheck_sha256") != sha or any(record[k] != previous[k] for k in (
+            "route", "bundle_sha256", "labels_sha256", "shadow_of", "paired_sha256",
+            "semantic_sha256"))):
+        raise ValueError("wrong recheck source")
+    inputs, estimate, proposals = reassess_plan(
+        bundle, baseline, paired_run, semantic_run, previous)
+    effects = _checked_effects(record, inputs, estimate)
+    lines = ["# First accepted evidence by policy", "",
+             "Event numbers identify evidence. A dash means review. "
+             "Score against transcript assessments separately.", "",
+             "| Ticket | Promise | First | Proof | Current | A | B | C first | C | "
+             "Guarded | Exact scope |",
+             "|---|---|---|---|---|---|---|---|---|---|---|"]
+    counts = Counter()
+    for identity, choices in reassess_choices(proposals, effects, inputs):
+        counts.update(name for name, seq in choices.items() if seq)
+        cells = (*identity, *choices.values())
+        lines.append("| " + " | ".join(str(c or "—") for c in cells) + " |")
+    lines.extend(["", "Accepted " + ", ".join(f"{k} {v}" for k, v in counts.items()), "",
+                  "## Cited judgments", ""])
+    for key, rows in effects.items():
+        for (cid, _, seq, vote), (_, msgs, _, _) in zip(rows, inputs[key], strict=True):
+            spans = json.loads(msgs[1]["content"])["candidate"][2]
+            quote = spans.get(vote["sentence"], "—")
+            lines.append(f"- {key} {cid} #{seq} {vote} — {quote}")
+    return "\n".join(lines)
+
+
 def report(bundle, labels, record, baseline=None, outcomes=None, paired_run=None,
-           semantic_run=None):
+           semantic_run=None, recheck_run=None):
     rule = record.get("shadow_rule")
-    if bool(semantic_run) != (rule == "recheck"):
-        raise ValueError("--semantic-run required exclusively for recheck")
+    if bool(recheck_run) != (rule == "reassess"):
+        raise ValueError("--recheck-run required exclusively for reassessment")
+    if bool(semantic_run) != (rule in ("recheck", "reassess")):
+        raise ValueError("incorrect --semantic-run binding")
     if semantic_run:
         if not baseline or not paired_run or outcomes:
             raise ValueError("recheck needs scoped and paired runs")
-        prior, sha = read_frozen(semantic_run)
-        if (sha != record.get("semantic_sha256") or any(record[k] != prior[k] for k in (
-                "route", "bundle_sha256", "labels_sha256", "shadow_of", "paired_sha256"))):
-            raise ValueError("wrong semantic source")
-        inputs, estimate = recheck_plan(bundle, baseline, paired_run, prior)
-        effects = _checked_effects(record, inputs, estimate)
-        votes = {(key, cid, first, proof): v for key, rows in effects.items()
-                 for cid, first, proof, v in rows}
+        if recheck_run:
+            return _reassess_report(bundle, baseline, paired_run, semantic_run, recheck_run, record)
+        prior, votes = _recheck_votes(bundle, baseline, paired_run, semantic_run, record)
         return _semantic_report(bundle, labels, prior, baseline, paired_run, votes)
     if rule == "semantic":
         if not baseline or not paired_run or outcomes:
@@ -1305,6 +1415,8 @@ def main(argv: Sequence[str]) -> None:
         if command == "estimate":
             mode = sub.add_mutually_exclusive_group()
             mode.add_argument("--paired", action="store_true")
+            mode.add_argument("--reassess", nargs=4, type=Path,
+                              metavar=("SCOPED", "PAIRED", "SEMANTIC", "RECHECK"))
             mode.add_argument("--recheck", nargs=3, type=Path,
                               metavar=("SCOPED", "PAIRED", "SEMANTIC"))
             mode.add_argument("--semantic", nargs=2, type=Path, metavar=("SCOPED", "PAIRED"))
@@ -1323,6 +1435,7 @@ def main(argv: Sequence[str]) -> None:
             sub.add_argument("--shadow-of", type=Path)
             sub.add_argument("--paired-run", type=Path)
             sub.add_argument("--semantic-run", type=Path)
+            sub.add_argument("--recheck-run", type=Path)
         if command == "run":
             sub.add_argument("--approval", required=True, type=Path)
             sub.add_argument("--max-usd", required=True, type=float)
@@ -1339,11 +1452,14 @@ def main(argv: Sequence[str]) -> None:
         ):
             raise ValueError("a frozen Mendeley bundle is required")
         if args.cmd == "estimate":
-            if args.semantic or args.recheck:
-                scoped, paired = (args.semantic or args.recheck)[:2]
+            if args.semantic or args.recheck or args.reassess:
+                scoped, paired = (args.semantic or args.recheck or args.reassess)[:2]
                 if read(scoped)["bundle_sha256"] != bundle_sha:
                     raise ValueError("different bundle")
-                if args.recheck:
+                if args.reassess:
+                    _, projection, _ = reassess_plan(
+                        bundle, scoped, paired, args.reassess[2], read(args.reassess[3]))
+                elif args.recheck:
                     _, projection = recheck_plan(bundle, scoped, paired, read(args.recheck[2]))
                 else:
                     _, projection = semantic_plan(bundle, scoped, read(paired))
@@ -1366,7 +1482,7 @@ def main(argv: Sequence[str]) -> None:
             offline(bundle, read(args.labels), bundle_sha, args.out)
         elif args.cmd == "run":
             live(bundle, args.labels, bundle_sha, read(args.approval), args.max_usd, args.out,
-                 args.shadow_of, args.paired_run, args.semantic_run)
+                 args.shadow_of, args.paired_run, args.semantic_run, args.recheck_run)
         else:
             record = read(args.run)
             label_data, labels_sha = read_frozen(args.labels)
@@ -1374,7 +1490,7 @@ def main(argv: Sequence[str]) -> None:
                 raise ValueError("results were produced against a different bundle or labels")
             original = reviewed(bundle, label_data, bundle_sha)
             formatted = report(bundle, original, record, args.shadow_of, args.outcomes,
-                               args.paired_run, args.semantic_run)
+                               args.paired_run, args.semantic_run, args.recheck_run)
             if args.reviewed_labels:
                 sheet, sha = read_frozen(args.reviewed_labels)
                 labels = reviewed(bundle, sheet, bundle_sha)
@@ -1383,7 +1499,7 @@ def main(argv: Sequence[str]) -> None:
                 formatted += (f"\n## Offline rescore against reviewed labels `{sha}`\n\n"
                               + _label_report(original, labels)
                               + report(bundle, labels, record, args.shadow_of, args.outcomes,
-                                       args.paired_run, args.semantic_run))
+                                       args.paired_run, args.semantic_run, args.recheck_run))
             with args.out.open("x", encoding="utf-8") as stream:
                 stream.write(formatted)
     except (ValueError, KeyError, OSError) as error:
